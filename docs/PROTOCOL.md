@@ -2,7 +2,8 @@
 
 The protocol was worked out by the [lednetwf_ble](https://github.com/8none1/lednetwf_ble) project; this is the
 subset our own lamp uses, plus what we measured on it. Code: `firmware/lib/lednetwf`. For other models see
-[LIGHTS.md](LIGHTS.md) and the protocol documents in that project.
+[LIGHTS.md](LIGHTS.md) and the protocol documents in that project, and for iDeal LED lights the
+[description](https://github.com/8none1/idealLED/blob/main/app_protocol.md) in `idealLED`.
 
 ## Link
 

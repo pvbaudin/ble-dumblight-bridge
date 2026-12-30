@@ -66,32 +66,32 @@ static void test_split_writes(void)
 {
     const lw_dev_t seg = {.product_id = 170, .flags = LW_DEV_IOTBT};
     lw_packet_t p;
-    uint8_t out[LW_MAX_PACKET], joined[LW_MAX_PACKET];
+    lw_write_t w;
+    uint8_t joined[LW_MAX_PACKET];
     lw_rgb(&p, &seg, 7, 255, 0, 0, 100, 0);
     TEST_ASSERT_EQUAL(95, p.len);
-    size_t pos = 0, n = lw_write_part(&p, &pos, 128, out);
-    TEST_ASSERT_EQUAL(95, n);
-    TEST_ASSERT_EQUAL_MEMORY(p.data, out, 95);
-    TEST_ASSERT_EQUAL(0, lw_write_part(&p, &pos, 128, out));
+    size_t pos = 0;
+    TEST_ASSERT_TRUE(lw_write_part(&p, &pos, 128, &w));
+    TEST_ASSERT_EQUAL(95, w.len);
+    TEST_ASSERT_EQUAL_MEMORY(p.data, w.data, 95);
+    TEST_ASSERT_FALSE(lw_write_part(&p, &pos, 128, &w));
 
     /* as segment_command(payload, 0x0B, 7, 40) of the original: 40 + 40 + 25 bytes */
+    static const uint8_t HEAD[3][8] = {{0x40, 7, 0, 0, 0, 87, 33, 0x0B}, {0x40, 7, 0, 1, 35}, {0x40, 7, 0x80, 2, 20}};
+    static const int LEN[3] = {40, 40, 25};
+    size_t total = 0;
     pos = 0;
-    TEST_ASSERT_EQUAL(40, lw_write_part(&p, &pos, 40, out));
-    const uint8_t head[8] = {0x40, 7, 0, 0, 0, 87, 33, 0x0B};
-    TEST_ASSERT_EQUAL_MEMORY(head, out, 8);
-    size_t total = 32;
-    memcpy(joined, out + 8, 32);
-    n = lw_write_part(&p, &pos, 40, out);
-    TEST_ASSERT_EQUAL(40, n);
-    TEST_ASSERT_EQUAL_MEMORY(((const uint8_t[]){0x40, 7, 0, 1, 35}), out, 5);
-    memcpy(joined + total, out + 5, 35);
-    total += 35;
-    n = lw_write_part(&p, &pos, 40, out);
-    TEST_ASSERT_EQUAL(25, n);
-    TEST_ASSERT_EQUAL_MEMORY(((const uint8_t[]){0x40, 7, 0x80, 2, 20}), out, 5);
-    memcpy(joined + total, out + 5, 20);
+    for (int i = 0; i < 3; i++) {
+        const int head = i ? 5 : 8;
+        TEST_ASSERT_TRUE(lw_write_part(&p, &pos, 40, &w));
+        TEST_ASSERT_EQUAL(LEN[i], w.len);
+        TEST_ASSERT_EQUAL_MEMORY(HEAD[i], w.data, head);
+        memcpy(joined + total, w.data + head, w.len - head);
+        total += w.len - head;
+    }
+    TEST_ASSERT_EQUAL(87, total);
     TEST_ASSERT_EQUAL_MEMORY(p.data + 8, joined, 87);
-    TEST_ASSERT_EQUAL(0, lw_write_part(&p, &pos, 40, out));
+    TEST_ASSERT_FALSE(lw_write_part(&p, &pos, 40, &w));
 }
 
 /* Home Assistant picks effects by name. */

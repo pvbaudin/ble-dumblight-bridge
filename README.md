@@ -5,13 +5,13 @@ Make a dumb Bluetooth light smart: control it over Wi-Fi, from a web page or Hom
 These lights only speak Bluetooth, so Home Assistant has to be within a few metres of them. The bridge sits near the light
 and passes commands along. Everything stays on your local network: no cloud, no account.
 
-It was made for a sunset projector lamp, and also knows more than 100 other products of the same family. Only the
-sunset lamp has been tested; see [Supported lights](docs/LIGHTS.md).
+It was made for a sunset projector lamp. It also knows more than 100 other products of the same family, and the lights of
+the iDeal LED app. Only the sunset lamp has been tested; see [Supported lights](docs/LIGHTS.md).
 
-**The protocol is the work of [lednetwf_ble](https://github.com/8none1/lednetwf_ble)** by
-[@8none1](https://github.com/8none1) and contributors, the original Home Assistant integration for these lights. If your
-Home Assistant is within Bluetooth range of the light, or you use Bluetooth proxies, use that: it needs no bridge and
-does more.
+**The protocols are the work of [lednetwf_ble](https://github.com/8none1/lednetwf_ble) and
+[idealLED](https://github.com/8none1/idealLED)** by [@8none1](https://github.com/8none1) and contributors, the original
+Home Assistant integrations for these lights. If your Home Assistant is within Bluetooth range of the light, or you use
+Bluetooth proxies, use those: they need no bridge and do more.
 
 ```
 lamp <--Bluetooth--> ESP32 bridge <--Wi-Fi--> web page / Home Assistant
@@ -27,9 +27,9 @@ lamp <--Bluetooth--> ESP32 bridge <--Wi-Fi--> web page / Home Assistant
 
 ## What you need
 
-- **A light** from the [list](docs/LIGHTS.md): most have a Bluetooth name that starts with `LEDnetWF`, `IOTWF` or `IOTB`.
-  When you search, the bridge marks each one it finds as supported, untested or not supported. One bridge is built for
-  up to four lights, but has only been tested with one.
+- **A light** from the [list](docs/LIGHTS.md): the Bluetooth name usually starts with `LEDnetWF`, `IOTWF`, `IOTB`, `ISP-`,
+  `IDL-` or `ULK-`. When you search, the bridge marks each one it finds as supported, untested or not supported.
+  One bridge is built for up to four lights, but has only been tested with one.
 - **A classic ESP32 board** with 4 MB flash, such as a 30-pin or 38-pin DevKit. Not an S2, S3 or C3.
 - **A 2.4 GHz Wi-Fi network** that lets devices talk to each other. Guest and "IoT" networks often do not.
 - **A computer with [PlatformIO](https://platformio.org/install/cli)** and a USB data cable, to install the firmware once.
@@ -124,10 +124,11 @@ Without a usable network, the `usbtest` build carries the same traffic over the 
 `pio run -e usbtest -t upload`, run `tools/usb_tunnel.py`, and use `127.0.0.1:8088` as `HOST`. It is for testing only;
 flash the normal build afterwards.
 
-`tools/gen_models.py` regenerates the model table and the reference packets from a checkout of `lednetwf_ble`.
+`tools/gen_models.py` and `tools/gen_ideal.py` regenerate the model table and the reference packets from checkouts of
+`lednetwf_ble` and `idealLED`.
 `node tools/screenshots.mjs` regenerates the web page pictures in this file.
 
 ## License
 
-[MIT](LICENSE). It contains work from [lednetwf_ble](https://github.com/8none1/lednetwf_ble) and
-[cJSON](https://github.com/DaveGamble/cJSON), both also MIT: see [THIRD_PARTY.md](THIRD_PARTY.md).
+[MIT](LICENSE). It contains work from [lednetwf_ble](https://github.com/8none1/lednetwf_ble),
+[idealLED](https://github.com/8none1/idealLED) and [cJSON](https://github.com/DaveGamble/cJSON), all also MIT: see [THIRD_PARTY.md](THIRD_PARTY.md).

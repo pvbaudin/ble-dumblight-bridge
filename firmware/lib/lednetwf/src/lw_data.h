@@ -21,6 +21,7 @@ typedef enum {
     LW_FX_E0,         /* scenes, E1 21 */
     LW_FX_CURTAIN,    /* numbered, E0 02 */
     LW_FX_DUAL,       /* named, E0 02 */
+    LW_FX_IDEAL,      /* see ideal_led.c */
 } lw_fx_t;
 
 typedef struct {

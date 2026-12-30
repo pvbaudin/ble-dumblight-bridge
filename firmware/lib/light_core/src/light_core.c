@@ -154,7 +154,10 @@ void light_plan(light_state_t *s, const lw_dev_t *d, const light_req_t *r, uint8
             /* On our lamp this also switches it on when it is off, fading in from black. */
             lw_packet_t *p = out;
             uint8_t pct = light_pct(s->brightness);
-            switch (s->mode) {
+            /* Not the whole effect again for every step of a slider: it would start over. */
+            if (r->mode == REQ_KEEP_MODE && lw_has_levels(d))
+                lw_levels(p, d, r->has_speed ? s->effect_speed : LW_SPEED_UNKNOWN, pct);
+            else switch (s->mode) {
             case LW_MODE_WHITE:
                 if (lw_caps(d).color_temp)
                     lw_color_temp(p, d, ++*seq, s->kelvin, pct);

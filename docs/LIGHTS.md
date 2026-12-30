@@ -1,9 +1,9 @@
 # Supported lights
 
 **Only one model has been tried on real hardware: product `0x27`, Bluetooth version 5.** All others are marked
-"Untested model" in the bridge. Their commands follow the [lednetwf_ble](https://github.com/8none1/lednetwf_ble)
-integration, and unit tests check that the bridge builds the same packets as that project does, but nobody has seen
-them work from this bridge. If you have one, please open an issue and say what works.
+"Untested model" in the bridge. Their commands follow the integrations
+[lednetwf_ble](https://github.com/8none1/lednetwf_ble) and [idealLED](https://github.com/8none1/idealLED), and unit tests
+check that the bridge builds the same packets as those projects do, but nobody has seen them work from this bridge. If you have one, please open an issue and say what works.
 
 For every model: power and brightness, plus what the table lists. Not supported on any model: single LEDs, zones,
 microphone and music modes, two-colour effects, and setting the number of LEDs. Only the tested model fades by itself.
@@ -79,6 +79,25 @@ These have their own product numbers. All are untested.
 | Curtain | any other product | colour, 12 effects (17 on 194) |
 
 Unlisted products that announce themselves as segment lights are treated as such.
+
+## iDeal LED lights
+
+Lights of the *iDeal LED* and *ideal LED+* apps, usually named `ISP-...`, `IDL-...` or `ULK-...`. They are recognised by the
+device type in their advertisement, which the bridge shows as product id. All are untested.
+
+| Product | Kind | Besides brightness |
+|---|---|---|
+| 13 (`0x0D`) | Christmas tree | colour, 11 effects |
+| 14, 24-28 (`0x0E`, `0x18`-`0x1C`) | curtain or panel | colour, 11 effects |
+| 16, 17 (`0x10`, `0x11`), or no type (shown as 256) | strip, garland, `ISP-` curtain | colour, 10 effects |
+| other types, if the name matches | treated as a strip, as the app does | colour, 10 effects |
+| 15, 18-23 (`0x0F`, `0x12`-`0x17`) | 25-lamp strip, ice bar, railing, "RGB" and "AB" lights | not supported: their commands are not known |
+
+- Some lights announce a type that does not match their commands; `idealLED` then also looks at the firmware version and has
+  a setting to choose. The bridge has neither.
+- They never report their state. The bridge shows what it last sent, and assumes off after a restart of the bridge.
+- After connecting, the bridge waits 3 seconds before the first command, because the light first restores its own state.
+- Painting single LEDs, two-colour styles, and the animation gallery are not supported.
 
 ## What to expect from an untested light
 

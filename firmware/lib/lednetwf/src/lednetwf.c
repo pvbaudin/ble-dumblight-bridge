@@ -1,3 +1,4 @@
+#include "ideal_led.h"
 #include "lednetwf.h"
 
 #include <string.h>
@@ -39,7 +40,7 @@ static int hex_digit(uint8_t c)
     return -1;
 }
 
-static bool prefix_nocase(const char *s, const char *upper_prefix)
+bool lw_prefix(const char *s, const char *upper_prefix)
 {
     for (; *upper_prefix; s++, upper_prefix++) {
         char c = *s;
@@ -49,17 +50,17 @@ static bool prefix_nocase(const char *s, const char *upper_prefix)
     return true;
 }
 
-static bool is_iotbt_name(const char *name) { return prefix_nocase(name, "IOTB"); }
+static bool is_iotbt_name(const char *name) { return lw_prefix(name, "IOTB"); }
 
 static bool name_matches(const char *name)
 {
-    return prefix_nocase(name, "LEDNETWF") || prefix_nocase(name, "IOTWF") || is_iotbt_name(name);
+    return lw_prefix(name, "LEDNETWF") || lw_prefix(name, "IOTWF") || is_iotbt_name(name);
 }
 
 /* "LEDnetWF" + 2 char generation + 4 hex product id + 6 hex MAC suffix */
 static uint16_t product_from_name(const char *name)
 {
-    if (!prefix_nocase(name, "LEDNETWF") || strlen(name) != 20) return LW_PRODUCT_UNKNOWN;
+    if (!lw_prefix(name, "LEDNETWF") || strlen(name) != 20) return LW_PRODUCT_UNKNOWN;
     uint16_t id = 0;
     for (int i = 10; i < 14; i++) {
         int d = hex_digit((uint8_t)name[i]);
@@ -97,8 +98,11 @@ bool lw_adv_parse(const uint8_t *data, size_t len, lw_adv_t *out)
             if (type == 0x16) out->dev.flags = (uint8_t)((out->dev.flags & ~LW_DEV_SEGMENT_BIT) |
                                                          (m[13] & 0x08 ? LW_DEV_SEGMENT_BIT : 0));
         }
+        if (type == 0xFF) il_adv(v, vlen, &out->dev);
         i += 1 + field;
     }
+    if (il_name_matches(out->name)) out->dev.flags |= LW_DEV_IDEAL | LW_DEV_IDEAL_NAME;
+    if (out->dev.flags & LW_DEV_IDEAL) return true;
     if (is_iotbt_name(out->name))
         out->dev.flags |= LW_DEV_IOTBT;
     else if (out->dev.product_id == LW_PRODUCT_UNKNOWN)
@@ -123,36 +127,40 @@ void lw_frame(lw_packet_t *p, uint8_t seq, const uint8_t *cmd, uint8_t n, uint8_
     d[7] = family;
     memcpy(d + LW_TRANSPORT_HEADER, cmd, n);
     p->len = LW_TRANSPORT_HEADER + n;
+    p->list = false;
 }
 
-size_t lw_write_part(const lw_packet_t *p, size_t *pos, size_t max, uint8_t *out)
+bool lw_write_part(const lw_packet_t *p, size_t *pos, size_t max, lw_write_t *out)
 {
+    if (p->list) return il_write_part(p, pos, max, out);
     const size_t len = p->len;
-    if (*pos >= len) return 0;
-    if (*pos == 0 && len <= max) {
-        memcpy(out, p->data, len);
-        *pos = len;
-        return len;
-    }
-    size_t n;
+    uint8_t *d = out->data;
+    if (*pos >= len) return false;
+    out->second = false;
+    out->wait = LW_WAIT_NONE;
     if (*pos == 0) {
-        memcpy(out, p->data, max);
-        out[0] = 0x40;
-        out[2] = 0x00;
-        out[6] = (uint8_t)(max - LW_TRANSPORT_HEADER + 1);
-        *pos = max;
-        return max;
+        const size_t first = len <= max ? len : max;
+        memcpy(d, p->data, first);
+        if (first < len) {
+            d[0] = 0x40;
+            d[2] = 0x00;
+            d[6] = (uint8_t)(max - LW_TRANSPORT_HEADER + 1);
+        }
+        out->len = (uint8_t)first;
+        *pos = first;
+        return true;
     }
     const size_t step = max - 5, index = 1 + (*pos - max) / step;
-    n = len - *pos < step ? len - *pos : step;
-    out[0] = 0x40;
-    out[1] = p->data[1];
-    out[2] = *pos + n == len ? 0x80 : 0x00;
-    out[3] = (uint8_t)index;
-    out[4] = (uint8_t)n;
-    memcpy(out + 5, p->data + *pos, n);
+    const size_t n = len - *pos < step ? len - *pos : step;
+    d[0] = 0x40;
+    d[1] = p->data[1];
+    d[2] = *pos + n == len ? 0x80 : 0x00;
+    d[3] = (uint8_t)index;
+    d[4] = (uint8_t)n;
+    memcpy(d + 5, p->data + *pos, n);
     *pos += n;
-    return n + 5;
+    out->len = (uint8_t)(n + 5);
+    return true;
 }
 
 /* With the checksum. */

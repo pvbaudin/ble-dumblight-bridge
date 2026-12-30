@@ -25,6 +25,10 @@ static const char *TAG = "ble";
 #define QUERY_INTERVAL_MS 60000
 #define QUERY_TIMEOUT_MS 10000
 #define RSSI_INTERVAL_MS 10000
+/* iDeal lights */
+#define SETTLE_MS 3000 /* they restore their own last state up to 2 s after connecting */
+#define ACK_TIMEOUT_MS 1000
+#define PAUSE_MS 60
 #define IDENT_TIMEOUT_MS 15000
 #define IDENT_STEP_MS 500
 #define IDENT_STEPS 8
@@ -40,7 +44,7 @@ typedef struct {
 
     link_t link;
     uint16_t conn;
-    uint16_t svc_end, write_h, notify_h, cccd_h;
+    uint16_t svc_end, write_h, write2_h, notify_h, cccd_h;
     uint32_t failures, next_try, deadline;
     int8_t rssi;
     uint32_t rssi_at;
@@ -58,6 +62,10 @@ typedef struct {
     uint16_t write_max; /* bytes per write */
     lw_packet_t packet; /* being sent, in parts when it is longer than that */
     size_t packet_pos;
+    /* Lights that are written to without confirmation (iDeal) need pauses and send answers of their own. */
+    lw_wait_t wait;
+    bool holding;
+    uint32_t wait_until, hold_until;
 } slot_t;
 
 typedef struct {
@@ -167,8 +175,9 @@ static void slot_reset_link(slot_t *s)
 {
     s->link = L_IDLE;
     s->conn = BLE_HS_CONN_HANDLE_NONE;
-    s->svc_end = s->write_h = s->notify_h = s->cccd_h = 0;
-    s->has_pending = s->writing = s->query_open = false;
+    s->svc_end = s->write_h = s->write2_h = s->notify_h = s->cccd_h = 0;
+    s->has_pending = s->writing = s->query_open = s->holding = false;
+    s->wait = LW_WAIT_NONE;
 }
 
 static slot_t *slot_new(const ble_addr_t *addr, const char *name, const lw_dev_t *dev)
@@ -301,12 +310,22 @@ static int on_svc(uint16_t conn, const struct ble_gatt_error *err, const struct 
     return 0;
 }
 
+/* iDeal characteristics are d44bc439-abfd-45a2-b575-92541612xxxx; the others are 16 bit. */
+static uint16_t short_uuid(const ble_uuid_any_t *u)
+{
+    static const uint8_t BASE[14] = {0x12, 0x16, 0x54, 0x92, 0x75, 0xB5, 0xA2,
+                                     0x45, 0xFD, 0xAB, 0x39, 0xC4, 0x4B, 0xD4};
+    if (u->u.type == BLE_UUID_TYPE_128 && memcmp(u->u128.value + 2, BASE, sizeof(BASE)) == 0)
+        return (uint16_t)(u->u128.value[1] << 8 | u->u128.value[0]);
+    return ble_uuid_u16(&u->u);
+}
+
 static int on_chr(uint16_t conn, const struct ble_gatt_error *err, const struct ble_gatt_chr *chr, void *arg)
 {
     evt_t e = {.type = E_CHR, .conn = conn, .status = err->status};
     if (err->status == 0) {
         e.h1 = chr->val_handle;
-        e.uuid = ble_uuid_u16(&chr->uuid.u);
+        e.uuid = short_uuid(&chr->uuid);
     }
     post(&e);
     return 0;
@@ -439,11 +458,20 @@ static void run_scan(void)
 /* Sends the next part of s->packet; false when there is none. */
 static bool send_part(slot_t *s)
 {
-    uint8_t part[LW_MAX_PACKET];
-    size_t n = lw_write_part(&s->packet, &s->packet_pos, s->write_max, part);
-    if (n == 0) return false;
-    /* With response: gives ordering, flow control and a delivery check in one. */
-    int rc = ble_gattc_write_flat(s->conn, s->write_h, part, n, on_written, NULL);
+    lw_write_t w;
+    if (!lw_write_part(&s->packet, &s->packet_pos, s->write_max, &w)) return false;
+    int rc;
+    if (s->packet.list) {
+        const uint32_t now = now_ms();
+        s->wait = w.wait;
+        s->wait_until = now + ACK_TIMEOUT_MS;
+        s->holding = true;
+        s->hold_until = now + PAUSE_MS;
+        rc = ble_gattc_write_no_rsp_flat(s->conn, w.second ? s->write2_h : s->write_h, w.data, w.len);
+    } else {
+        /* With response: gives ordering, flow control and a delivery check in one. */
+        rc = ble_gattc_write_flat(s->conn, s->write_h, w.data, w.len, on_written, NULL);
+    }
     if (rc == 0)
         s->writing = true;
     else
@@ -460,8 +488,18 @@ static void send_packet(slot_t *s, const lw_packet_t *p)
 
 static void pump(slot_t *s)
 {
-    if (s->link != L_READY || s->writing) return;
+    if (s->link != L_READY) return;
     uint32_t now = now_ms();
+    if (s->holding) {
+        if (!time_reached(now, s->hold_until)) return;
+        s->holding = false;
+        s->failures = 0;
+    }
+    if (s->writing) {
+        if (!s->packet.list || (s->wait != LW_WAIT_NONE && !time_reached(now, s->wait_until))) return;
+        s->writing = false;
+        if (send_part(s)) return;
+    }
     if (s->has_pending) {
         lw_packet_t p;
         const light_req_t on = {.has_on = true, .on = true};
@@ -474,6 +512,7 @@ static void pump(slot_t *s)
         send_packet(s, &p);
         return;
     }
+    if (!lw_reports(&s->dev)) return;
     if (s->query_open && time_reached(now, s->query_deadline)) {
         if ((s->state.known || lw_tested(&s->dev)) && !s->silent) {
             link_failed(s, "no answer to state query", 0);
@@ -686,7 +725,13 @@ static void handle(const evt_t *e)
     case E_DISCONNECTED: on_disconnected(s, e->status); break;
     case E_MTU:
         if (!setup) break;
-        if (e->status != 0 || e->h1 < 4 + LW_MIN_WRITE) {
+        if (s->dev.flags & LW_DEV_IDEAL) {
+            /* Works with the default MTU too. The service is not documented well, so look at all of them. */
+            const uint16_t max = e->status == 0 ? e->h1 - 3 : 20;
+            s->write_max = max < LW_MAX_PACKET ? max : LW_MAX_PACKET;
+            s->svc_end = 0xFFFF;
+            check(s, "characteristic discovery", ble_gattc_disc_all_chrs(s->conn, 1, 0xFFFF, on_chr, NULL));
+        } else if (e->status != 0 || e->h1 < 4 + LW_MIN_WRITE) {
             link_failed(s, "MTU too small", e->status ? e->status : e->h1);
         } else {
             /* 4 less than the MTU, as the vendor app does */
@@ -710,9 +755,12 @@ static void handle(const evt_t *e)
     case E_CHR:
         if (!setup) break;
         if (e->status == 0) {
-            if (e->uuid == LW_WRITE_UUID) s->write_h = e->h1;
-            if (e->uuid == LW_NOTIFY_UUID) s->notify_h = e->h1;
-        } else if (e->status != BLE_HS_EDONE || !s->write_h || !s->notify_h) {
+            const bool ideal = s->dev.flags & LW_DEV_IDEAL;
+            if (e->uuid == (ideal ? 0x9600 : LW_WRITE_UUID)) s->write_h = e->h1;
+            if (e->uuid == (ideal ? 0x9601 : LW_NOTIFY_UUID)) s->notify_h = e->h1;
+            if (ideal && e->uuid == 0x960A) s->write2_h = e->h1;
+        } else if (e->status != BLE_HS_EDONE || !s->write_h || !s->notify_h ||
+                   ((s->dev.flags & LW_DEV_IDEAL) && !s->write2_h)) {
             link_failed(s, "characteristics not found", e->status);
         } else {
             check(s, "descriptor discovery", ble_gattc_disc_all_dscs(s->conn, s->notify_h, s->svc_end, on_dsc, NULL));
@@ -739,6 +787,11 @@ static void handle(const evt_t *e)
         s->link = L_READY;
         s->state.settling = s->sent.settling = false;
         s->query_at = s->rssi_at = now_ms();
+        if (!lw_reports(&s->dev)) {
+            s->state.known = s->holding = true;
+            s->hold_until = now_ms() + SETTLE_MS;
+            s_lights_dirty = true;
+        }
         break;
     case E_WRITTEN:
         s->writing = false;
@@ -754,6 +807,11 @@ static void handle(const evt_t *e)
             printf("rx ");
             for (int i = LW_TRANSPORT_HEADER; i < e->len; i++) printf("%02x ", e->data[i]);
             printf("\n");
+        }
+        const lw_ack_t ack = lw_ack(&s->dev, s->wait, e->data, e->len);
+        if (ack != LW_ACK_NONE) {
+            s->wait = LW_WAIT_NONE;
+            if (ack == LW_ACK_DONE) s->packet_pos = s->packet.len;
         }
         if (lw_read(&s->dev, e->data, e->len, &rep) != LW_RX_STATE) break;
         s->query_open = s->silent = false;
@@ -1078,7 +1136,9 @@ esp_err_t ble_raw(const char *id, const uint8_t *cmd, size_t len)
     esp_err_t err = ESP_ERR_INVALID_STATE;
     LOCK();
     slot_t *s = added_slot(id);
-    if (s && s->link == L_READY && !s->writing) {
+    if (s && (s->dev.flags & LW_DEV_IDEAL)) {
+        err = ESP_ERR_NOT_SUPPORTED;
+    } else if (s && s->link == L_READY && !s->writing) {
         lw_packet_t p = {.len = LW_TRANSPORT_HEADER + len + 1};
         const uint8_t head[8] = {0, ++s->seq, 0x80, 0, 0, len + 1, len + 2, cmd[0] == 0x81 ? 0x0A : 0x0B};
         memcpy(p.data, head, 8);

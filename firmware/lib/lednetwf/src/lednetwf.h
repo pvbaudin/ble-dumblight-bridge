@@ -37,10 +37,26 @@ extern "C" {
 #define LW_KELVIN_MAX 6500
 #define LW_SPEED_UNKNOWN 0xFF
 
+#define LW_IDEAL_AT 0x100 /* product id for iDeal lights that announce no type; the others use the type as id */
+
 typedef struct {
     uint8_t data[LW_MAX_PACKET];
     uint8_t len;
+    bool list; /* iDeal: several writes, see ideal_led.c. Otherwise one frame. */
 } lw_packet_t;
+
+/* What to wait for, at most a second, before the next write. */
+typedef enum { LW_WAIT_NONE, LW_WAIT_EFFECT, LW_WAIT_COLOURS_OK, LW_WAIT_COLOURS_NEXT } lw_wait_t;
+/* DONE: the light wants nothing more of this packet. */
+typedef enum { LW_ACK_NONE, LW_ACK_NEXT, LW_ACK_DONE } lw_ack_t;
+
+/* One Bluetooth write. */
+typedef struct {
+    uint8_t data[LW_MAX_PACKET];
+    uint8_t len;
+    bool second; /* to the second write characteristic, which only iDeal lights have */
+    lw_wait_t wait;
+} lw_write_t;
 
 /* ---- models ---- */
 
@@ -48,6 +64,8 @@ enum {
     LW_DEV_IOTBT = 1,         /* named IOTBT...: product ids mean something else there */
     LW_DEV_VERSION_KNOWN = 2, /* the version numbers were seen in an advertisement */
     LW_DEV_SEGMENT_BIT = 4,   /* tells unlisted IOTBT products apart */
+    LW_DEV_IDEAL = 8,         /* another protocol and Bluetooth service, see ideal_led.h */
+    LW_DEV_IDEAL_NAME = 16,   /* recognised by its name */
 };
 
 /* Everything that decides which commands a light understands. */
@@ -73,6 +91,10 @@ const char *lw_model_name(const lw_dev_t *d);
 lw_caps_t lw_caps(const lw_dev_t *d);
 /* A colour, white or effect command also switches the light on. Otherwise send a power command first. */
 bool lw_colour_switches_on(const lw_dev_t *d);
+/* The light answers queries and announces changes. */
+bool lw_reports(const lw_dev_t *d);
+/* Brightness and effect speed have commands of their own, lw_levels. */
+bool lw_has_levels(const lw_dev_t *d);
 
 typedef struct {
     uint16_t id;
@@ -107,10 +129,14 @@ void lw_color_temp(lw_packet_t *p, const lw_dev_t *d, uint8_t seq, uint16_t kelv
 void lw_brightness(lw_packet_t *p, const lw_dev_t *d, uint8_t seq, uint8_t pct); /* lights without any colour */
 void lw_effect(lw_packet_t *p, const lw_dev_t *d, uint8_t seq, uint16_t id, uint8_t speed_pct, uint8_t pct);
 void lw_query(lw_packet_t *p, const lw_dev_t *d, uint8_t seq);
+/* Speed LW_SPEED_UNKNOWN leaves it as it is. */
+void lw_levels(lw_packet_t *p, const lw_dev_t *d, uint8_t speed_pct, uint8_t pct);
 
 /* Part `*pos` onwards of a packet for a link that carries `max` bytes per write (at least LW_MIN_WRITE); most packets
- * fit in one. Start with *pos = 0. Returns the length written to out, 0 at the end. */
-size_t lw_write_part(const lw_packet_t *p, size_t *pos, size_t max, uint8_t *out);
+ * fit in one. Start with *pos = 0. False at the end. */
+bool lw_write_part(const lw_packet_t *p, size_t *pos, size_t max, lw_write_t *out);
+/* What a notification means for the write that asked for `wait`. */
+lw_ack_t lw_ack(const lw_dev_t *d, lw_wait_t wait, const uint8_t *data, size_t len);
 
 /* ---- commands of product 0x27 ----
  * `fade` is in 10 ms units, brightness is 0-100 %, `seq` must differ from the previous packet's. */
@@ -150,6 +176,8 @@ lw_rx_t lw_parse_notification(const uint8_t *data, size_t len, lw_state_t *out);
 
 /* ---- helpers ---- */
 
+/* Compares without case. */
+bool lw_prefix(const char *s, const char *prefix);
 uint8_t lw_checksum(const uint8_t *data, size_t len);
 /* Adds the transport header. `family`: 0x0A for queries and most IOTBT commands, else 0x0B. */
 void lw_frame(lw_packet_t *p, uint8_t seq, const uint8_t *cmd, uint8_t n, uint8_t family);

@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ideal_led.h"
 #include "lednetwf.h"
 #include "lw_data.h"
 
@@ -25,14 +26,21 @@ static const lw_model_t *find_model(uint16_t id)
     return NULL;
 }
 
+static bool is_ideal(const lw_dev_t *d) { return d->flags & LW_DEV_IDEAL; }
+
 static bool is_iotbt(const lw_dev_t *d) { return d->flags & LW_DEV_IOTBT; }
 
 /* The unified command set: native fades, brightness kept apart from the colour. */
-static bool is_unified(const lw_dev_t *d) { return !is_iotbt(d) && d->product_id == 0x27 && d->ble_version >= 5; }
+static bool is_unified(const lw_dev_t *d) { return !is_iotbt(d) && !is_ideal(d) && d->product_id == 0x27 && d->ble_version >= 5; }
 
 static bool kind(const lw_dev_t *d, kind_t *k)
 {
     memset(k, 0, sizeof(*k));
+    if (is_ideal(d)) {
+        k->fx = LW_FX_IDEAL;
+        k->caps = LW_RGB;
+        return il_kind(d) != IL_NONE;
+    }
     if (!is_iotbt(d)) {
         k->model = find_model(d->product_id);
         if (!k->model) return false;
@@ -74,6 +82,7 @@ const char *lw_model_name(const lw_dev_t *d)
     static const char *const FAMILY[] = {"IOTBT curtain", "IOTBT segment", "IOTBT v3", "IOTBT string"};
     kind_t k;
     if (!kind(d, &k)) return "";
+    if (is_ideal(d)) return d->product_id == 0x0D ? "iDeal tree" : il_kind(d) == IL_SCREEN ? "iDeal curtain" : "iDeal strip";
     return k.model ? k.model->name : FAMILY[k.family];
 }
 
@@ -91,6 +100,21 @@ lw_caps_t lw_caps(const lw_dev_t *d)
 }
 
 bool lw_colour_switches_on(const lw_dev_t *d) { return is_unified(d); }
+
+bool lw_reports(const lw_dev_t *d) { return !is_ideal(d); }
+
+bool lw_has_levels(const lw_dev_t *d) { return is_ideal(d) && il_kind(d) == IL_SCREEN; }
+
+void lw_levels(lw_packet_t *p, const lw_dev_t *d, uint8_t speed_pct, uint8_t pct)
+{
+    (void)d; /* only one kind has them */
+    il_levels(p, speed_pct, pct);
+}
+
+lw_ack_t lw_ack(const lw_dev_t *d, lw_wait_t wait, const uint8_t *data, size_t len)
+{
+    return is_ideal(d) ? il_ack(wait, data, len) : LW_ACK_NONE;
+}
 
 /* ------------------------------------------------------------------ packets */
 
@@ -131,7 +155,9 @@ void lw_power(lw_packet_t *p, const lw_dev_t *d, uint8_t seq, bool on, uint32_t 
     kind_t k;
     kind(d, &k);
     const uint8_t v = on ? 0x23 : 0x24;
-    if (is_iotbt(d) && k.family == LW_FAM_E0)
+    if (is_ideal(d))
+        il_power(p, il_kind(d), on);
+    else if (is_iotbt(d) && k.family == LW_FAM_E0)
         SEND(0x0A, 0xE0, 0x01, 0x00, v, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     else if (is_iotbt(d) && k.family != LW_FAM_SEGMENT)
         SEND(0x0A, 0x71, v);
@@ -175,6 +201,10 @@ void lw_rgb(lw_packet_t *p, const lw_dev_t *d, uint8_t seq, uint8_t r, uint8_t g
     kind_t k;
     kind(d, &k);
     pct = clamp(pct, 1, 100);
+    if (is_ideal(d)) {
+        il_rgb(p, il_kind(d), r, g, b, pct);
+        return;
+    }
     uint8_t hs[2];
     pack_hs(r, g, b, hs);
     if (is_iotbt(d)) {
@@ -279,6 +309,11 @@ static bool raw_effect(const lw_dev_t *d, const kind_t *k, int i, lw_effect_t *o
     const char *name = NULL;
     switch (k->fx) {
     case LW_FX_NONE: return false;
+    case LW_FX_IDEAL:
+        out->id = il_effect_at(il_kind(d), i);
+        if (!out->id) return false;
+        snprintf(out->name, sizeof(out->name), "Effect %02d", out->id);
+        return true;
     case LW_FX_CLASSIC_61:
     case LW_FX_CLASSIC_38:
         out->id = (uint16_t)(LW_EFFECT_FIRST + i);
@@ -366,6 +401,7 @@ void lw_effect(lw_packet_t *p, const lw_dev_t *d, uint8_t seq, uint16_t id, uint
     pct = clamp(pct, 1, 100);
     const uint8_t speed = clamp(speed_pct, 1, 100), raw = lw_speed_to_raw(speed_pct), n = (uint8_t)id;
     switch (k.fx) {
+    case LW_FX_IDEAL: il_effect(p, il_kind(d), id, speed_pct, pct); break;
     case LW_FX_CLASSIC_61:
     case LW_FX_CLASSIC_38: {
         const uint8_t v = d->flags & LW_DEV_VERSION_KNOWN ? d->led_version : d->ble_version;
@@ -494,6 +530,7 @@ static void read_v2(const lw_dev_t *d, const uint8_t *b, size_t n, lw_state_t *s
 lw_rx_t lw_read(const lw_dev_t *d, const uint8_t *data, size_t len, lw_state_t *out)
 {
     if (is_unified(d)) return lw_parse_notification(data, len, out);
+    if (is_ideal(d)) return LW_RX_IGNORED;
     uint8_t buf[LW_MAX_REPORT];
     size_t n = lw_unwrap(data, len, buf, sizeof(buf));
     if (n == 0) return LW_RX_IGNORED;
