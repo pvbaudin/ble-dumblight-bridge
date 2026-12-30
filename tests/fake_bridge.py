@@ -27,6 +27,9 @@ def make_light(light_id: str = LIGHT_1, name: str = "Desk sunset", **changes: An
         "product_id": 39,
         "firmware": "14.01",
         "ble_version": 5,
+        "tested": True,
+        "modes": ["rgb", "white", "effect"],
+        "fades": True,
         "connected": True,
         "rssi": -48,
         "state": {
@@ -73,6 +76,8 @@ class FakeBridge:
         # Path to (status, body): overrides the answer to a request.
         self.overrides: dict[str, tuple[int, Any]] = {}
         self.delay = 0.0
+        # Firmware 0.1: one model, one list of effects.
+        self.old = False
         self.sockets: set[web.WebSocketResponse] = set()
         self.connections = 0
         self.initial_events = True
@@ -83,6 +88,7 @@ class FakeBridge:
             [
                 web.get("/api/info", self._get_info),
                 web.get("/api/effects", self._get_effects),
+                web.get("/api/lights/{id}/effects", self._get_light_effects),
                 web.get("/api/lights", self._get_lights),
                 web.post("/api/lights/{id}/state", self._post_state),
                 web.post("/api/identify", self._post_identify),
@@ -160,6 +166,11 @@ class FakeBridge:
     async def _get_effects(self, _: web.Request) -> web.Response:
         return web.json_response({"effects": self.effects})
 
+    async def _get_light_effects(self, request: web.Request) -> web.Response:
+        if self.old:
+            return self._error(404, "not_found")
+        return await self._get_effects(request)
+
     async def _get_lights(self, _: web.Request) -> web.Response:
         return web.json_response({"lights": self.lights})
 
@@ -173,7 +184,7 @@ class FakeBridge:
             return self._error(404, "not_found")
         if not light["connected"]:
             return self._error(503, "offline")
-        if not body or len({"rgb", "white", "effect"} & set(body)) > 1:
+        if not body or len({"rgb", "white", "color_temp", "effect"} & set(body)) > 1:
             return self._error(400, "bad_request")
         self.requests.append((request.method, request.path, deepcopy(body)))
 
@@ -184,7 +195,16 @@ class FakeBridge:
         if "rgb" in body:
             state |= {"mode": "rgb", "rgb": body["rgb"], "effect": None}
         elif "white" in body:
-            state |= {"mode": "white", "effect": None}
+            state |= {
+                "mode": "color_temp" if "color_temp" in light["modes"] else "white",
+                "effect": None,
+            }
+        elif "color_temp" in body:
+            state |= {
+                "mode": "color_temp",
+                "color_temp": body["color_temp"],
+                "effect": None,
+            }
         elif "effect" in body:
             state |= {"mode": "effect", "effect": body["effect"]}
         return web.json_response(light, status=202)

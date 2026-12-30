@@ -6,9 +6,11 @@ static light_state_t s;
 static lw_packet_t plan;
 static uint8_t seq;
 
+static const lw_dev_t LAMP = {.product_id = 0x27, .ble_version = 5, .flags = LW_DEV_VERSION_KNOWN};
+
 void setUp(void)
 {
-    light_state_init(&s);
+    light_state_init(&s, &LAMP);
     s.known = true;
     s.on = true;
     seq = 0;
@@ -23,7 +25,7 @@ static void test_colour_and_brightness(void)
 {
     light_req_t r = {.mode = REQ_RGB, .r = 128, .g = 0, .b = 0, .has_brightness = true, .brightness = 128,
                      .has_fade = true, .fade = 200};
-    light_plan(&s, &r, &seq, 0, &plan);
+    light_plan(&s, &LAMP, &r, &seq, 0, &plan);
     TEST_ASSERT_EQUAL_HEX8(0xA1, CMD[1]);
     TEST_ASSERT_EQUAL(25, CMD[4]); /* half as seen is a quarter of the light */
     TEST_ASSERT_EQUAL(200, fade());
@@ -35,7 +37,7 @@ static void test_colour_from_off_is_one_packet(void)
 {
     s.on = false;
     light_req_t r = {.has_on = true, .on = true, .mode = REQ_RGB, .r = 255, .has_fade = true, .fade = 300};
-    light_plan(&s, &r, &seq, 0, &plan);
+    light_plan(&s, &LAMP, &r, &seq, 0, &plan);
     TEST_ASSERT_EQUAL_HEX8(0xA1, CMD[1]);
     TEST_ASSERT_EQUAL(300, fade());
     TEST_ASSERT_TRUE(s.on);
@@ -47,10 +49,10 @@ static void test_plain_power(void)
     s.on = false;
     s.brightness = 40;
     light_req_t on = {.has_on = true, .on = true, .has_fade = true, .fade = 500};
-    light_plan(&s, &on, &seq, 0, &plan);
+    light_plan(&s, &LAMP, &on, &seq, 0, &plan);
     TEST_ASSERT_EQUAL(500, fade());
     light_req_t off = {.has_on = true, .has_brightness = true, .brightness = 200, .has_speed = true, .speed = 70};
-    light_plan(&s, &off, &seq, 0, &plan);
+    light_plan(&s, &LAMP, &off, &seq, 0, &plan);
     TEST_ASSERT_EQUAL_HEX8(0x24, CMD[1]);
     TEST_ASSERT_EQUAL(40, s.brightness); /* kept while off */
     TEST_ASSERT_EQUAL(70, s.effect_speed);
@@ -61,11 +63,11 @@ static void test_brightness_keeps_mode(void)
 {
     light_req_t r = {.has_brightness = true, .brightness = 128};
     s.mode = LW_MODE_WHITE;
-    light_plan(&s, &r, &seq, 0, &plan);
+    light_plan(&s, &LAMP, &r, &seq, 0, &plan);
     TEST_ASSERT_EQUAL_HEX8(0xB1, CMD[1]);
     s.mode = LW_MODE_EFFECT;
     s.effect = 40;
-    light_plan(&s, &r, &seq, 0, &plan);
+    light_plan(&s, &LAMP, &r, &seq, 0, &plan);
     TEST_ASSERT_EQUAL_HEX8(0x38, CMD[0]);
     TEST_ASSERT_EQUAL(40, CMD[1]);
     TEST_ASSERT_EQUAL(25, CMD[3]);
@@ -77,13 +79,13 @@ static void test_default_fades(void)
     s.mode = LW_MODE_RGB;
     s.r = 255, s.g = s.b = 0;
     light_req_t r = {.has_brightness = true, .brightness = 255};
-    light_plan(&s, &r, &seq, 0, &plan);
+    light_plan(&s, &LAMP, &r, &seq, 0, &plan);
     lw_build_rgb(&want, seq, 255, 0, 0, 100, LW_FADE_DEFAULT_LIGHT);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(want.data, plan.data, want.len);
     TEST_ASSERT_TRUE(s.settle_at >= LW_FADE_DEFAULT_LIGHT * 10); /* reports during the fade are not adopted */
 
     r.has_fade = true; /* an explicit zero still means at once */
-    light_plan(&s, &r, &seq, 0, &plan);
+    light_plan(&s, &LAMP, &r, &seq, 0, &plan);
     lw_build_rgb(&want, seq, 255, 0, 0, 100, 0);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(want.data, plan.data, want.len);
 }
@@ -91,7 +93,7 @@ static void test_default_fades(void)
 static void test_speed_outside_effect_is_only_remembered(void)
 {
     light_req_t r = {.has_speed = true, .speed = 90};
-    light_plan(&s, &r, &seq, 0, &plan);
+    light_plan(&s, &LAMP, &r, &seq, 0, &plan);
     TEST_ASSERT_EQUAL(90, s.effect_speed);
     TEST_ASSERT_EQUAL(LW_MODE_RGB, s.mode);
 }
@@ -104,7 +106,7 @@ static void test_brightness_curve(void)
     /* What the lamp reports back, rounded to whole percents, must not move the slider noticeably. */
     for (int b = 30; b <= 255; b++) {
         light_state_t a;
-        light_state_init(&a);
+        light_state_init(&a, &LAMP);
         a.brightness = 1;
         a.mode = LW_MODE_WHITE;
         lw_state_t rep = {.on = true, .mode = LW_MODE_WHITE, .white = (uint8_t)(light_pct(b) * 255 / 100)};
@@ -134,7 +136,7 @@ static void test_merge(void)
 static void test_reports_mid_fade_are_ignored(void)
 {
     light_req_t r = {.mode = REQ_RGB, .b = 255, .has_fade = true, .fade = 300};
-    light_plan(&s, &r, &seq, 0xFFFFFF00u, &plan); /* spans the 32-bit millisecond wrap */
+    light_plan(&s, &LAMP, &r, &seq, 0xFFFFFF00u, &plan); /* spans the 32-bit millisecond wrap */
     lw_state_t mid = {.on = true, .mode = LW_MODE_RGB, .r = 100, .b = 100};
     TEST_ASSERT_FALSE(light_report(&s, &mid, 1000));
     TEST_ASSERT_EQUAL(0, s.r);
@@ -162,7 +164,7 @@ static void test_external_change_and_off_reports(void)
     TEST_ASSERT_TRUE(light_report(&s, &white, 0));
     TEST_ASSERT_EQUAL(LW_MODE_WHITE, s.mode);
     TEST_ASSERT_EQUAL(181, s.brightness);
-    lw_state_t eff = {.on = true, .mode = LW_MODE_EFFECT, .effect = 40, .speed_raw = 1};
+    lw_state_t eff = {.on = true, .mode = LW_MODE_EFFECT, .effect = 40, .speed_pct = 100};
     TEST_ASSERT_TRUE(light_report(&s, &eff, 0));
     TEST_ASSERT_EQUAL(100, s.effect_speed);
     TEST_ASSERT_EQUAL(40, s.effect);
@@ -175,6 +177,50 @@ static void test_pct_and_backoff(void)
     TEST_ASSERT_EQUAL(0, backoff_ms(0));
     TEST_ASSERT_EQUAL(1000, backoff_ms(1));
     TEST_ASSERT_EQUAL(32000, backoff_ms(100));
+}
+
+static void test_other_models(void)
+{
+    const lw_dev_t bulb = {.product_id = 0x35, .ble_version = 5, .led_version = 9, .flags = LW_DEV_VERSION_KNOWN};
+    light_state_t b;
+    light_state_init(&b, &bulb);
+    light_req_t r = {.mode = REQ_WHITE, .kelvin = 4600, .has_brightness = true, .brightness = 255, .has_fade = true,
+                     .fade = 3000};
+    TEST_ASSERT_NULL(light_req_check(&r, &bulb));
+    TEST_ASSERT_TRUE(light_needs_power(&b, &bulb, &r)); /* only our lamp is known to switch on by itself */
+    light_plan(&b, &bulb, &r, &seq, 0, &plan);
+    TEST_ASSERT_FALSE(light_needs_power(&b, &bulb, &r));
+    TEST_ASSERT_EQUAL_HEX8(0x31, CMD[0]);
+    TEST_ASSERT_EQUAL(LW_MODE_WHITE, b.mode);
+    TEST_ASSERT_EQUAL(4600, b.kelvin);
+    TEST_ASSERT_TRUE(time_reached(1000, b.settle_at)); /* it does not fade, so there is nothing to wait for */
+    lw_state_t rep = {.on = true, .mode = LW_MODE_WHITE, .white = 254, .kelvin = 4585};
+    TEST_ASSERT_FALSE(light_report(&b, &rep, 5000)); /* rounding */
+    rep.kelvin = 2700;
+    TEST_ASSERT_TRUE(light_report(&b, &rep, 5000));
+    TEST_ASSERT_EQUAL(2700, b.kelvin);
+
+    const lw_dev_t dim = {.product_id = 0x41, .led_version = 3, .flags = LW_DEV_VERSION_KNOWN};
+    light_state_init(&b, &dim);
+    TEST_ASSERT_EQUAL(LW_MODE_DIM, b.mode);
+    TEST_ASSERT_NOT_NULL(light_req_check(&(light_req_t){.mode = REQ_RGB}, &dim));
+    TEST_ASSERT_NOT_NULL(light_req_check(&(light_req_t){.mode = REQ_WHITE}, &dim));
+    TEST_ASSERT_NOT_NULL(light_req_check(&(light_req_t){.mode = REQ_EFFECT, .effect = 37}, &dim));
+    TEST_ASSERT_NOT_NULL(light_req_check(&(light_req_t){.mode = REQ_WHITE, .kelvin = 3000}, &LAMP));
+    TEST_ASSERT_NULL(light_req_check(&(light_req_t){.mode = REQ_WHITE}, &LAMP));
+    r = (light_req_t){.has_brightness = true, .brightness = 128};
+    light_plan(&b, &dim, &r, &seq, 0, &plan);
+    TEST_ASSERT_EQUAL_HEX8(0x3B, CMD[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x01, CMD[1]);
+    TEST_ASSERT_EQUAL(25, CMD[4]);
+    TEST_ASSERT_FALSE(light_needs_power(&s, &LAMP, &r));
+
+    /* a report that only tells the power state changes nothing else */
+    const light_state_t before = b;
+    TEST_ASSERT_TRUE(light_report(&b, &(lw_state_t){.on = false, .speed_pct = LW_SPEED_UNKNOWN}, 5000));
+    TEST_ASSERT_FALSE(b.on);
+    TEST_ASSERT_EQUAL(before.brightness, b.brightness);
+    TEST_ASSERT_EQUAL(before.mode, b.mode);
 }
 
 int main(void)
@@ -192,5 +238,6 @@ int main(void)
     RUN_TEST(test_pct_and_backoff);
     RUN_TEST(test_default_fades);
     RUN_TEST(test_brightness_curve);
+    RUN_TEST(test_other_models);
     return UNITY_END();
 }

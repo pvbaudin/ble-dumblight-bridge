@@ -36,8 +36,7 @@ typedef struct {
     bool used, temporary;
     ble_addr_t addr;
     char name[NAME_LEN];
-    uint16_t product_id;
-    uint8_t ble_version, fw_version, led_version;
+    lw_dev_t dev;
 
     link_t link;
     uint16_t conn;
@@ -55,6 +54,10 @@ typedef struct {
     uint32_t query_at;
     bool query_open;
     uint32_t query_deadline;
+    bool silent; /* does not answer queries; seen on no light yet, but most models are untested */
+    uint16_t write_max; /* bytes per write */
+    lw_packet_t packet; /* being sent, in parts when it is longer than that */
+    size_t packet_pos;
 } slot_t;
 
 typedef struct {
@@ -87,7 +90,7 @@ typedef struct {
     int8_t rssi;
     ble_addr_t addr;
     uint16_t h1, h2, uuid;
-    uint8_t data[64];
+    uint8_t data[96]; /* a JSON-wrapped EA 81 report is about 90 */
 } evt_t;
 
 static QueueHandle_t s_queue;
@@ -168,8 +171,7 @@ static void slot_reset_link(slot_t *s)
     s->has_pending = s->writing = s->query_open = false;
 }
 
-static slot_t *slot_new(const ble_addr_t *addr, const char *name, uint16_t product, uint8_t ble, uint8_t fw,
-                        uint8_t led)
+static slot_t *slot_new(const ble_addr_t *addr, const char *name, const lw_dev_t *dev)
 {
     for (int i = 0; i < SLOTS; i++) {
         slot_t *s = &s_slots[i];
@@ -178,11 +180,8 @@ static slot_t *slot_new(const ble_addr_t *addr, const char *name, uint16_t produ
         s->used = true;
         s->addr = *addr;
         strlcpy(s->name, name, sizeof(s->name));
-        s->product_id = product;
-        s->ble_version = ble;
-        s->fw_version = fw;
-        s->led_version = led;
-        light_state_init(&s->state);
+        s->dev = *dev;
+        light_state_init(&s->state, dev);
         s->sent = s->state;
         slot_reset_link(s);
         s->next_try = now_ms();
@@ -204,10 +203,7 @@ static void slot_view(const slot_t *s, light_view_t *v)
     id_of(&s->addr, v->id);
     strlcpy(v->name, s->name, sizeof(v->name));
     for (int i = 0; i < 6; i++) v->addr[i] = s->addr.val[5 - i];
-    v->product_id = s->product_id;
-    v->ble_version = s->ble_version;
-    v->fw_version = s->fw_version;
-    v->led_version = s->led_version;
+    v->dev = s->dev;
     v->connected = s->link == L_READY && s->state.known;
     v->rssi = s->rssi;
     v->state = s->state;
@@ -224,10 +220,7 @@ static esp_err_t save_lights(void)
         memcpy(d->addr, s->addr.val, 6);
         d->addr_type = s->addr.type;
         strlcpy(d->name, s->name, sizeof(d->name));
-        d->product_id = s->product_id;
-        d->ble_version = s->ble_version;
-        d->fw_version = s->fw_version;
-        d->led_version = s->led_version;
+        d->dev = s->dev;
     }
     return light_store_save(list, n);
 }
@@ -443,14 +436,26 @@ static void run_scan(void)
     if (rc != 0) ESP_LOGE(TAG, "scan failed: %d", rc);
 }
 
-static void send_packet(slot_t *s, const lw_packet_t *p)
+/* Sends the next part of s->packet; false when there is none. */
+static bool send_part(slot_t *s)
 {
+    uint8_t part[LW_MAX_PACKET];
+    size_t n = lw_write_part(&s->packet, &s->packet_pos, s->write_max, part);
+    if (n == 0) return false;
     /* With response: gives ordering, flow control and a delivery check in one. */
-    int rc = ble_gattc_write_flat(s->conn, s->write_h, p->data, p->len, on_written, NULL);
+    int rc = ble_gattc_write_flat(s->conn, s->write_h, part, n, on_written, NULL);
     if (rc == 0)
         s->writing = true;
     else
         link_failed(s, "write failed", rc);
+    return true;
+}
+
+static void send_packet(slot_t *s, const lw_packet_t *p)
+{
+    s->packet = *p;
+    s->packet_pos = 0;
+    send_part(s);
 }
 
 static void pump(slot_t *s)
@@ -459,8 +464,10 @@ static void pump(slot_t *s)
     uint32_t now = now_ms();
     if (s->has_pending) {
         lw_packet_t p;
-        s->has_pending = false;
-        light_plan(&s->sent, &s->pending, &s->seq, now, &p);
+        const light_req_t on = {.has_on = true, .on = true};
+        const bool power_first = light_needs_power(&s->sent, &s->dev, &s->pending);
+        s->has_pending = power_first;
+        light_plan(&s->sent, &s->dev, power_first ? &on : &s->pending, &s->seq, now, &p);
         s->state.settle_at = s->sent.settle_at;
         s->state.settling = true;
         s->query_at = s->sent.settle_at; /* confirm once the fade is over */
@@ -468,12 +475,20 @@ static void pump(slot_t *s)
         return;
     }
     if (s->query_open && time_reached(now, s->query_deadline)) {
-        link_failed(s, "no answer to state query", 0);
-        return;
+        if ((s->state.known || lw_tested(&s->dev)) && !s->silent) {
+            link_failed(s, "no answer to state query", 0);
+            return;
+        }
+        /* It never answered. Better to control it blindly than not at all; the link itself is supervised. */
+        ESP_LOGW(TAG, "%s: does not report its state", s->name);
+        s->silent = s->state.known = true;
+        s->query_open = false;
+        s->failures = 0;
+        s_lights_dirty = true;
     }
     if (!s->query_open && time_reached(now, s->query_at)) {
         lw_packet_t p;
-        lw_build_query(&p, ++s->seq);
+        lw_query(&p, &s->dev, ++s->seq);
         s->query_open = true;
         s->query_deadline = now + QUERY_TIMEOUT_MS;
         s->query_at = now + QUERY_INTERVAL_MS;
@@ -535,16 +550,22 @@ static void ident_tick(void)
     if (s_ident.step < IDENT_STEPS) {
         r.has_on = true;
         r.on = s_ident.step % 2 == 0;
-        if (r.on) {
+        if (r.on && lw_caps(&s->dev).rgb) {
             r.mode = REQ_RGB;
             r.b = 255;
             r.g = s_ident.step % 4 == 0 ? 0 : 255;
+        }
+        if (r.on) {
             r.has_brightness = true;
             r.brightness = 255;
         }
         s_ident.next_step = now + IDENT_STEP_MS;
     } else if (s_ident.step == IDENT_STEPS) {
-        r.mode = s->state.mode == LW_MODE_WHITE ? REQ_WHITE : s->state.mode == LW_MODE_EFFECT ? REQ_EFFECT : REQ_RGB;
+        r.mode = s->state.mode == LW_MODE_WHITE    ? REQ_WHITE
+                 : s->state.mode == LW_MODE_EFFECT ? REQ_EFFECT
+                 : s->state.mode == LW_MODE_DIM    ? REQ_KEEP_MODE
+                                                   : REQ_RGB;
+        r.kelvin = s->state.mode == LW_MODE_WHITE && lw_caps(&s->dev).color_temp ? s->state.kelvin : 0;
         r.r = s->state.r;
         r.g = s->state.g;
         r.b = s->state.b;
@@ -665,10 +686,13 @@ static void handle(const evt_t *e)
     case E_DISCONNECTED: on_disconnected(s, e->status); break;
     case E_MTU:
         if (!setup) break;
-        if (e->status != 0 || e->h1 < 3 + LW_MAX_PACKET)
+        if (e->status != 0 || e->h1 < 4 + LW_MIN_WRITE) {
             link_failed(s, "MTU too small", e->status ? e->status : e->h1);
-        else
+        } else {
+            /* 4 less than the MTU, as the vendor app does */
+            s->write_max = e->h1 - 4 < LW_MAX_PACKET ? e->h1 - 4 : LW_MAX_PACKET;
             check(s, "service discovery", ble_gattc_disc_svc_by_uuid(s->conn, &SVC_UUID.u, on_svc, NULL));
+        }
         break;
     case E_SVC:
         if (!setup) break;
@@ -718,7 +742,10 @@ static void handle(const evt_t *e)
         break;
     case E_WRITTEN:
         s->writing = false;
-        if (e->status != 0) link_failed(s, "write not confirmed", e->status);
+        if (e->status != 0)
+            link_failed(s, "write not confirmed", e->status);
+        else
+            send_part(s);
         break;
     case E_NOTIFY: {
         if (e->h1 != s->notify_h) break;
@@ -728,8 +755,8 @@ static void handle(const evt_t *e)
             for (int i = LW_TRANSPORT_HEADER; i < e->len; i++) printf("%02x ", e->data[i]);
             printf("\n");
         }
-        if (lw_parse_notification(e->data, e->len, &rep) != LW_RX_STATE) break;
-        s->query_open = false;
+        if (lw_read(&s->dev, e->data, e->len, &rep) != LW_RX_STATE) break;
+        s->query_open = s->silent = false;
         s->failures = 0; /* only a light that answers counts as healthy */
         if (identifying(s) && s_ident.step > 0) break;
         if (s->has_pending) break;
@@ -807,7 +834,7 @@ esp_err_t ble_manager_start(ble_listener_t listener)
     for (int i = 0; i < n; i++) {
         ble_addr_t a = {.type = list[i].addr_type};
         memcpy(a.val, list[i].addr, 6);
-        slot_new(&a, list[i].name, list[i].product_id, list[i].ble_version, list[i].fw_version, list[i].led_version);
+        slot_new(&a, list[i].name, &list[i].dev);
     }
     ESP_LOGI(TAG, "%d stored light(s)", n);
 
@@ -856,17 +883,17 @@ esp_err_t ble_light_add(const char *id, const char *name, light_view_t *out)
         err = ESP_ERR_INVALID_STATE;
     } else if (!f) {
         err = ESP_ERR_NOT_FOUND;
-    } else if (!lw_supported(f->adv.product_id, f->adv.ble_version)) {
+    } else if (!lw_supported(&f->adv.dev)) {
         err = ESP_ERR_NOT_SUPPORTED;
     } else if (permanent_count() >= MAX_LIGHTS) {
         err = ESP_ERR_NO_MEM;
     } else {
-        if (!name || !name[0]) name = f->adv.name[0] ? f->adv.name : "Sunset lamp";
+        if (!name || !name[0]) name = f->adv.name[0] ? f->adv.name : "Light";
         if (s) { /* being identified: keep the link */
             s->temporary = false;
             strlcpy(s->name, name, sizeof(s->name));
         } else {
-            s = slot_new(&f->addr, name, f->adv.product_id, f->adv.ble_version, f->adv.fw_version, f->adv.led_version);
+            s = slot_new(&f->addr, name, &f->adv.dev);
         }
         if (!s) {
             err = ESP_ERR_NO_MEM;
@@ -932,10 +959,13 @@ esp_err_t ble_light_request(const char *id, const light_req_t *req, light_view_t
         err = ESP_ERR_INVALID_STATE;
     } else if (identifying(s)) {
         err = ESP_ERR_NOT_FINISHED;
+    } else if (light_req_check(req, &s->dev)) {
+        err = ESP_ERR_INVALID_ARG;
+        slot_view(s, out);
     } else {
         lw_packet_t unused;
         uint8_t seq = 0;
-        light_plan(&s->state, req, &seq, now_ms(), &unused); /* only for the resulting state */
+        light_plan(&s->state, &s->dev, req, &seq, now_ms(), &unused); /* only for the resulting state */
         submit(s, req);
         slot_view(s, out);
         s_lights_dirty = true;
@@ -956,12 +986,11 @@ esp_err_t ble_identify(const char *id)
         found_t *f = found_by_id(id);
         if (!s && !f) {
             err = ESP_ERR_NOT_FOUND;
-        } else if (!s && !lw_supported(f->adv.product_id, f->adv.ble_version)) {
+        } else if (!s && !lw_supported(&f->adv.dev)) {
             err = ESP_ERR_NOT_SUPPORTED;
         } else {
             if (!s) {
-                s = slot_new(&f->addr, f->adv.name, f->adv.product_id, f->adv.ble_version, f->adv.fw_version,
-                             f->adv.led_version);
+                s = slot_new(&f->addr, f->adv.name, &f->adv.dev);
                 if (s) s->temporary = true;
             }
             if (!s) {
@@ -1045,7 +1074,7 @@ void ble_trace(bool on) { s_trace = on; }
 
 esp_err_t ble_raw(const char *id, const uint8_t *cmd, size_t len)
 {
-    if (len == 0 || len > LW_MAX_PACKET - LW_TRANSPORT_HEADER - 1) return ESP_ERR_INVALID_SIZE;
+    if (len == 0 || len > 16) return ESP_ERR_INVALID_SIZE;
     esp_err_t err = ESP_ERR_INVALID_STATE;
     LOCK();
     slot_t *s = added_slot(id);

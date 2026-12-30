@@ -8,7 +8,7 @@ The API it uses is described in `../docs/API.md`.
     node mock_server.mjs                     # http://127.0.0.1:8080, on a home network
     node mock_server.mjs --mode ap --empty   # first-run setup
 
-Other options: `--port N`, `--hostile` (HTML in names), `--no-ws` (forces polling).
+Other options: `--port N`, `--hostile` (HTML in names), `--no-ws` (forces polling), `--models` (other kinds of light).
 
 In the mock, the password `wrongpass` is refused, `Slow network` times out, unknown names are not found, and
 `Hidden` works as a hidden network. Change its behaviour while it runs with a POST to `/__mock`:

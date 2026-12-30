@@ -5,8 +5,13 @@ Make a dumb Bluetooth light smart: control it over Wi-Fi, from a web page or Hom
 These lights only speak Bluetooth, so Home Assistant has to be within a few metres of them. The bridge sits near the light
 and passes commands along. Everything stays on your local network: no cloud, no account.
 
-It currently supports one family of lamps, the sunset projectors described under [What you need](#what-you-need). The
-lamp's protocol is a [separate library](firmware/lib/lednetwf), a starting point for adding others.
+It was made for a sunset projector lamp, and also knows more than 100 other products of the same family. Only the
+sunset lamp has been tested; see [Supported lights](docs/LIGHTS.md).
+
+**The protocol is the work of [lednetwf_ble](https://github.com/8none1/lednetwf_ble)** by
+[@8none1](https://github.com/8none1) and contributors, the original Home Assistant integration for these lights. If your
+Home Assistant is within Bluetooth range of the light, or you use Bluetooth proxies, use that: it needs no bridge and
+does more.
 
 ```
 lamp <--Bluetooth--> ESP32 bridge <--Wi-Fi--> web page / Home Assistant
@@ -14,7 +19,7 @@ lamp <--Bluetooth--> ESP32 bridge <--Wi-Fi--> web page / Home Assistant
 
 <img src="docs/images/lights.png" width="260" alt="The web page of the bridge, controlling a lamp"> <img src="hardware/renders/simple_30pin_closed.png" width="380" alt="Render of the printable case">
 
-- Colour, white, brightness, the lamp's own effects, and smooth fades
+- Colour, white, brightness, the light's own effects, and smooth fades (what your model can do)
 - Set up from a phone, no app: the bridge opens its own setup page
 - Home Assistant finds the bridge by itself and follows changes as they happen
 - Updates over Wi-Fi, with a way back if the new version does not start
@@ -22,9 +27,9 @@ lamp <--Bluetooth--> ESP32 bridge <--Wi-Fi--> web page / Home Assistant
 
 ## What you need
 
-- **A lamp** that advertises over Bluetooth as `LEDnetWF...` with product id `0x27` and Bluetooth version 5 or later. The
-  bridge tells you when you search for lamps: others are listed as "Not supported". One bridge is built for up to four
-  lamps, but has only been tested with one.
+- **A light** from the [list](docs/LIGHTS.md): most have a Bluetooth name that starts with `LEDnetWF`, `IOTWF` or `IOTB`.
+  When you search, the bridge marks each one it finds as supported, untested or not supported. One bridge is built for
+  up to four lights, but has only been tested with one.
 - **A classic ESP32 board** with 4 MB flash, such as a 30-pin or 38-pin DevKit. Not an S2, S3 or C3.
 - **A 2.4 GHz Wi-Fi network** that lets devices talk to each other. Guest and "IoT" networks often do not.
 - **A computer with [PlatformIO](https://platformio.org/install/cli)** and a USB data cable, to install the firmware once.
@@ -96,7 +101,7 @@ The page has no password: anyone on your Wi-Fi can control the lamps and update 
 | `custom_components/ble_dumblight_bridge/` | Home Assistant integration (at the root because HACS requires it) |
 | `hardware/` | [printable case](hardware/README.md) in two versions: simple, and with USB power for the lamp |
 | `tools/` | serial console helper, hardware tests, screenshot script |
-| `docs/` | [design decisions](docs/DESIGN.md), [HTTP API](docs/API.md), [lamp protocol](docs/PROTOCOL.md), [Home Assistant](docs/HOME_ASSISTANT.md) |
+| `docs/` | [supported lights](docs/LIGHTS.md), [design decisions](docs/DESIGN.md), [HTTP API](docs/API.md), [lamp protocol](docs/PROTOCOL.md), [Home Assistant](docs/HOME_ASSISTANT.md) |
 
 ## Tests
 
@@ -119,8 +124,10 @@ Without a usable network, the `usbtest` build carries the same traffic over the 
 `pio run -e usbtest -t upload`, run `tools/usb_tunnel.py`, and use `127.0.0.1:8088` as `HOST`. It is for testing only;
 flash the normal build afterwards.
 
+`tools/gen_models.py` regenerates the model table and the reference packets from a checkout of `lednetwf_ble`.
 `node tools/screenshots.mjs` regenerates the web page pictures in this file.
 
 ## License
 
-[MIT](LICENSE). `firmware/lib/cjson` is [cJSON](https://github.com/DaveGamble/cJSON), also MIT.
+[MIT](LICENSE). It contains work from [lednetwf_ble](https://github.com/8none1/lednetwf_ble) and
+[cJSON](https://github.com/DaveGamble/cJSON), both also MIT: see [THIRD_PARTY.md](THIRD_PARTY.md).

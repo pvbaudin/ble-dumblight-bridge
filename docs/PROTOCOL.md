@@ -1,7 +1,8 @@
 # Lamp protocol (product 0x27, BLE v5, firmware 14.01)
 
 The protocol was worked out by the [lednetwf_ble](https://github.com/8none1/lednetwf_ble) project; this is the
-subset the firmware uses, plus what we measured on our own lamp. Code: `firmware/lib/lednetwf`.
+subset our own lamp uses, plus what we measured on it. Code: `firmware/lib/lednetwf`. For other models see
+[LIGHTS.md](LIGHTS.md) and the protocol documents in that project.
 
 ## Link
 

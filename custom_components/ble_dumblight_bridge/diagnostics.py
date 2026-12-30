@@ -26,10 +26,15 @@ async def async_get_config_entry_diagnostics(
         "connected": coordinator.last_update_success,
         "info": async_redact_data(asdict(data.info), TO_REDACT),
         "lights": [
-            async_redact_data(asdict(light), TO_REDACT)
+            async_redact_data(asdict(light) | {"modes": sorted(light.modes)}, TO_REDACT)
             for light in data.lights.values()
         ],
-        "effects": {
-            str(effect_id): name for effect_id, name in coordinator.effects.items()
-        },
+        # In the order of the lights: the ids are MAC addresses.
+        "effects": [
+            {
+                str(effect_id): name
+                for effect_id, name in coordinator.effects.get(light_id, {}).items()
+            }
+            for light_id in data.lights
+        ],
     }

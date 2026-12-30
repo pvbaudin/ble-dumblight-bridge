@@ -48,13 +48,19 @@ const char *api_parse_state(const cJSON *body, light_req_t *out)
         out->mode = REQ_WHITE;
         modes++;
     }
+    if ((i = cJSON_GetObjectItemCaseSensitive(body, "color_temp"))) {
+        if (!get_int(i, 1000, 12000, &v)) return "color_temp must be an integer, in kelvin";
+        out->mode = REQ_WHITE;
+        out->kelvin = v < LW_KELVIN_MIN ? LW_KELVIN_MIN : v > LW_KELVIN_MAX ? LW_KELVIN_MAX : v;
+        modes++;
+    }
     if ((i = cJSON_GetObjectItemCaseSensitive(body, "effect"))) {
-        if (!get_int(i, LW_EFFECT_FIRST, LW_EFFECT_LAST, &v)) return "effect must be an integer 37-56";
+        if (!get_int(i, 1, 999, &v)) return "effect must be the id of an effect";
         out->mode = REQ_EFFECT;
         out->effect = v;
         modes++;
     }
-    if (modes > 1) return "rgb, white and effect are mutually exclusive";
+    if (modes > 1) return "rgb, white, color_temp and effect are mutually exclusive";
     if ((i = cJSON_GetObjectItemCaseSensitive(body, "effect_speed"))) {
         if (!get_int(i, 0, 100, &v)) return "effect_speed must be an integer 0-100";
         out->has_speed = true;
@@ -139,11 +145,19 @@ cJSON *api_light(const light_view_t *v)
     api_format_address(v->id, buf);
     cJSON_AddStringToObject(o, "address", buf);
     cJSON_AddStringToObject(o, "name", v->name);
-    cJSON_AddStringToObject(o, "model", lw_model_name(v->product_id));
-    cJSON_AddNumberToObject(o, "product_id", v->product_id);
-    snprintf(buf, sizeof(buf), "%02X.%02X", v->fw_version, v->led_version); /* as the vendor app shows it */
+    cJSON_AddStringToObject(o, "model", lw_model_name(&v->dev));
+    cJSON_AddNumberToObject(o, "product_id", v->dev.product_id);
+    snprintf(buf, sizeof(buf), "%02X.%02X", v->dev.fw_version, v->dev.led_version); /* as the vendor app shows it */
     cJSON_AddStringToObject(o, "firmware", buf);
-    cJSON_AddNumberToObject(o, "ble_version", v->ble_version);
+    cJSON_AddNumberToObject(o, "ble_version", v->dev.ble_version);
+    cJSON_AddBoolToObject(o, "tested", lw_tested(&v->dev));
+    const lw_caps_t caps = lw_caps(&v->dev);
+    cJSON *modes = cJSON_AddArrayToObject(o, "modes");
+    if (caps.rgb) cJSON_AddItemToArray(modes, cJSON_CreateString("rgb"));
+    if (caps.white) cJSON_AddItemToArray(modes, cJSON_CreateString("white"));
+    if (caps.color_temp) cJSON_AddItemToArray(modes, cJSON_CreateString("color_temp"));
+    if (caps.effects) cJSON_AddItemToArray(modes, cJSON_CreateString("effect"));
+    cJSON_AddBoolToObject(o, "fades", caps.fades);
     cJSON_AddBoolToObject(o, "connected", v->connected);
     cJSON_AddNumberToObject(o, "rssi", v->rssi);
     const light_state_t *s = &v->state;
@@ -154,11 +168,13 @@ cJSON *api_light(const light_view_t *v)
     cJSON *st = cJSON_AddObjectToObject(o, "state");
     cJSON_AddBoolToObject(st, "on", s->on);
     cJSON_AddStringToObject(st, "mode",
-                            s->mode == LW_MODE_WHITE    ? "white"
+                            s->mode == LW_MODE_WHITE    ? (caps.color_temp ? "color_temp" : "white")
                             : s->mode == LW_MODE_EFFECT ? "effect"
+                            : s->mode == LW_MODE_DIM    ? "brightness"
                                                         : "rgb");
     cJSON_AddNumberToObject(st, "brightness", s->brightness);
     cJSON_AddItemToObject(st, "rgb", cJSON_CreateIntArray((const int[]){s->r, s->g, s->b}, 3));
+    if (caps.color_temp) cJSON_AddNumberToObject(st, "color_temp", s->kelvin);
     if (s->mode == LW_MODE_EFFECT)
         cJSON_AddNumberToObject(st, "effect", s->effect);
     else
@@ -185,26 +201,28 @@ cJSON *api_found(const found_view_t *v, int n)
         cJSON_AddStringToObject(o, "id", v->id);
         cJSON_AddStringToObject(o, "name", v->adv.name);
         cJSON_AddNumberToObject(o, "rssi", v->rssi);
-        bool known = v->adv.product_id != LW_PRODUCT_UNKNOWN;
-        cJSON_AddItemToObject(o, "product_id", known ? cJSON_CreateNumber(v->adv.product_id) : cJSON_CreateNull());
-        cJSON_AddStringToObject(o, "model", lw_model_name(v->adv.product_id));
+        bool known = v->adv.dev.product_id != LW_PRODUCT_UNKNOWN;
+        cJSON_AddItemToObject(o, "product_id", known ? cJSON_CreateNumber(v->adv.dev.product_id) : cJSON_CreateNull());
+        cJSON_AddStringToObject(o, "model", lw_model_name(&v->adv.dev));
         cJSON_AddItemToObject(o, "ble_version",
-                              v->adv.has_mfr ? cJSON_CreateNumber(v->adv.ble_version) : cJSON_CreateNull());
-        cJSON_AddBoolToObject(o, "supported", lw_supported(v->adv.product_id, v->adv.ble_version));
+                              v->adv.has_ident ? cJSON_CreateNumber(v->adv.dev.ble_version) : cJSON_CreateNull());
+        cJSON_AddBoolToObject(o, "supported", lw_supported(&v->adv.dev));
+        cJSON_AddBoolToObject(o, "tested", lw_tested(&v->adv.dev));
         cJSON_AddBoolToObject(o, "added", v->added);
         cJSON_AddItemToArray(a, o);
     }
     return a;
 }
 
-cJSON *api_effects(void)
+cJSON *api_effects(const lw_dev_t *d)
 {
     cJSON *o = cJSON_CreateObject();
     cJSON *a = cJSON_AddArrayToObject(o, "effects");
-    for (int i = LW_EFFECT_FIRST; i <= LW_EFFECT_LAST; i++) {
+    lw_effect_t fx;
+    for (int pos = 0; lw_effect_next(d, &pos, &fx);) {
         cJSON *e = cJSON_CreateObject();
-        cJSON_AddNumberToObject(e, "id", i);
-        cJSON_AddStringToObject(e, "name", lw_effect_name(i));
+        cJSON_AddNumberToObject(e, "id", fx.id);
+        cJSON_AddStringToObject(e, "name", fx.name);
         cJSON_AddItemToArray(a, e);
     }
     return o;

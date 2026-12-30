@@ -387,6 +387,7 @@ static esp_err_t post_state(httpd_req_t *req, const char *id, const cJSON *body)
     esp_err_t err = ble_light_request(id, &r, &v);
     if (err == ESP_ERR_INVALID_STATE)
         return fail(req, 503, "offline", "The light is not connected to the bridge right now.");
+    if (err == ESP_ERR_INVALID_ARG) return fail(req, 400, "bad_request", light_req_check(&r, &v.dev));
     return err == ESP_OK ? reply(req, 202, api_light(&v)) : fail_err(req, err);
 }
 
@@ -406,7 +407,11 @@ static esp_err_t route(httpd_req_t *req, const char *path, const cJSON *body)
         http_push_info();
         return reply(req, 200, info_json());
     }
-    if (IS(HTTP_GET, "/effects")) return reply(req, 200, api_effects());
+    if (IS(HTTP_GET, "/effects")) {
+        /* What every light had before there were other models; kept for older clients. */
+        const lw_dev_t classic = {.product_id = 0x27, .ble_version = 5};
+        return reply(req, 200, api_effects(&classic));
+    }
     if (IS(HTTP_GET, "/lights")) return reply(req, 200, lights_json());
     if (IS(HTTP_POST, "/lights")) return post_light(req, body);
     if (IS(HTTP_GET, "/scan")) return reply(req, 200, scan_json());
@@ -470,6 +475,8 @@ static esp_err_t route(httpd_req_t *req, const char *path, const cJSON *body)
                     return err == ESP_OK ? reply(req, 204, NULL) : fail_err(req, err);
                 }
             }
+            if (m == HTTP_GET && strcmp(rest, "/effects") == 0)
+                return ble_light(id, &v) ? reply(req, 200, api_effects(&v.dev)) : fail_err(req, ESP_ERR_NOT_FOUND);
             if (m == HTTP_POST && strcmp(rest, "/state") == 0) return post_state(req, id, body);
         }
     }

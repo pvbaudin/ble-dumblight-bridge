@@ -186,8 +186,8 @@ function passwordError(p,secure){
 	if(!p)return secure?'Enter the network password.':'';
 	return p.length<8?'Wi-Fi passwords have at least 8 characters.':bytes(p)>64?'That password is too long.':'';
 }
-const MODES=['rgb','white','effect'];
-// Combine two unsent requests. The later one wins; rgb, white and effect exclude each other.
+const MODES=['rgb','white','color_temp','effect'];
+// Combine two unsent requests. The later one wins; the modes exclude each other.
 function mergePatch(a,b){
 	const m={...a};
 	delete m.transition;
@@ -200,7 +200,8 @@ function applyPatch(s,p){
 	if('brightness'in p)n.brightness=p.brightness;
 	if('effect_speed'in p)n.effect_speed=p.effect_speed;
 	if(p.rgb){n.rgb=p.rgb;n.mode='rgb';n.effect=null}
-	if(p.white){n.mode='white';n.effect=null}
+	if(p.white){n.mode=s.color_temp?'color_temp':'white';n.effect=null}
+	if(p.color_temp){n.mode='color_temp';n.color_temp=p.color_temp;n.effect=null}
 	if(p.effect!=null){n.mode='effect';n.effect=p.effect}
 	return n;
 }
@@ -231,7 +232,9 @@ function duration(s){
 const backoff=n=>Math.min(15000,1000*2**n);
 const sortDevices=l=>[...l].sort((a,b)=>b.rssi-a.rssi);
 const key=a=>String(a).replace(/[^0-9a-f]/gi,'').toLowerCase();
-function freeName(taken){let n='Sunset lamp',i=2;while(taken.includes(n))n='Sunset lamp '+i++;return n}
+function freeName(taken,base='Sunset lamp'){let n=base,i=2;while(taken.includes(n))n=base+' '+i++;return n}
+// About the colour of white light on screen, from warm to cool.
+function kelvinRgb(k){const t=(k-2700)/3800;return[[255,205],[190,225],[115,255]].map(([a,b])=>Math.round(a+(b-a)*t))}
 </script>
 <script>
 (()=>{
@@ -252,7 +255,7 @@ const why=e=>errorText(e.api,e.message);
 const PRESETS=[['Golden',[255,150,0]],['Sunset',[255,80,0]],['Ember',[255,35,0]],['Coral',[255,75,60]],['Rose',[255,25,100]],['Violet',[150,40,255]],['Dusk',[45,60,255]]];
 const FADES=[['','Default'],[1,'1 second'],[3,'3 seconds'],[10,'10 seconds'],[30,'30 seconds'],[60,'1 minute'],[300,'5 minutes'],[600,'10 minutes']];
 const now=()=>Date.now();
-let info=null,lights=null,effects=[],link='start',blink=null,uid=0;
+let info=null,lights=null,link='start',blink=null,uid=0;
 
 const REJOIN='To set it up again, join the Wi-Fi network whose name starts with BLE-Dumblight-Bridge-.';
 let toastTimer;
@@ -386,8 +389,9 @@ function slider(label,min,max,cls,c,toPatch,format){
 }
 function makeCard(light){
 	const c={id:light.id,light,local:null,hold:createHold(),hue:20,sat:100,speed:50,error:''};
-	let fade='',settleTimer;
-	try{fade=localStorage.getItem('fade:'+c.id)||''}catch{}
+	const can=Object.fromEntries((light.modes||[]).map(m=>[m,true])),anyWhite=can.white||can.color_temp;
+	let fade='',settleTimer,effects=[];
+	if(light.fades)try{fade=localStorage.getItem('fade:'+c.id)||''}catch{}
 	const state=()=>c.local&&(c.hold.held()||sender.active())?c.local:c.light.state||{on:false,mode:'rgb',brightness:255,rgb:[255,80,0],effect:null,effect_speed:50};
 	const sender=createSender(async p=>{
 		try{const l=await api('POST','/lights/'+c.id+'/state',p,5000);if(l&&l.id===c.id)c.light=l;c.error=''}
@@ -414,15 +418,18 @@ function makeCard(light){
 	const sat=slider('Colour strength',0,100,'',c,v=>{c.sat=v;return colour()},v=>v+'%');
 	const swatches=PRESETS.map(([n,rgb])=>{const b=btn(n,()=>c.command({rgb}));b.style.setProperty('--c',`rgb(${rgb})`);b.rgb=rgb;return b});
 	const white=btn('White',()=>c.command({white:true}));white.style.setProperty('--c','#fff6e8');
-	const fx=el('select',{id:'e'+ ++uid,onchange:()=>c.command(fx.value?{effect:+fx.value,effect_speed:c.speed}:{rgb:state().rgb})});
+	const temp=slider('White, warm to cool',2700,6500,'',c,v=>({color_temp:v}),v=>v+' K');
+	temp.input.step=50;temp.input.style.setProperty('--t',`linear-gradient(90deg,rgb(${kelvinRgb(2700)}),#fff,rgb(${kelvinRgb(6500)}))`);
+	const fx=el('select',{id:'e'+ ++uid,onchange:()=>c.command(fx.value?{effect:+fx.value,effect_speed:c.speed}:can.rgb?{rgb:state().rgb}:{white:true})});
 	const speed=slider('Effect speed',0,100,'',c,v=>{c.speed=v;return{effect_speed:v}},v=>v+'%');
 	const fades=el('select',{id:'f'+ ++uid,onchange:()=>{fade=fades.value;try{localStorage.setItem('fade:'+c.id,fade)}catch{}}},...FADES.map(([v,t])=>el('option',{value:v},t)));
 	fades.value=fade;
 	const controls=el('fieldset',{'aria-label':'Controls'},
-		div('power',bright.row,power),hue.row,sat.row,el('div',{class:'sw',role:'group','aria-label':'Colours'},...swatches,white),
-		el('details',{},el('summary',{},'Effects and fade'),
-			div('field',el('label',{htmlFor:fx.id},'Effect'),fx),speed.row,
-			div('field',el('label',{htmlFor:fades.id},'Fade time'),fades,el('p',{class:'soft small'},'For colour, brightness and power changes.'))));
+		div('power',bright.row,power),...can.rgb?[hue.row,sat.row]:[],...can.color_temp?[temp.row]:[],
+		...can.rgb?[el('div',{class:'sw',role:'group','aria-label':'Colours'},...swatches,...anyWhite?[white]:[])]:[],
+		...can.effect||light.fades?[el('details',{},el('summary',{},!light.fades?'Effects':can.effect?'Effects and fade':'Fade'),
+			...can.effect?[div('field',el('label',{htmlFor:fx.id},'Effect'),fx),speed.row]:[],
+			...light.fades?[div('field',el('label',{htmlFor:fades.id},'Fade time'),fades,el('p',{class:'soft small'},'For colour, brightness and power changes.'))]:[])]:[]);
 	const blinkB=btn('Blink',()=>startBlink(c.light.address));
 	const rename=btn('Rename',()=>{
 		const f=nameForm(c.light.name,'Save name',async name=>{c.light=await api('PATCH','/lights/'+c.id,{name});done();paint()},()=>done()),done=swap(foot,f);
@@ -435,11 +442,11 @@ function makeCard(light){
 	c.node=el('article',{class:'lamp'},div('wall',sun,el('div',{},title,status),el('div',{},signal)),div('body',controls,foot,note));
 	let listed=null;
 	function paint(){
-		const l=c.light,s=state(),up=link!=='down',name=clean(l.name)||'Unnamed light',fxOn=s.mode==='effect',isWhite=s.mode==='white';
+		const l=c.light,s=state(),up=link!=='down',name=clean(l.name)||'Unnamed light',fxOn=s.mode==='effect',isWhite=s.mode==='white'||s.mode==='color_temp';
 		controls.disabled=!up||!l.connected;
 		if(controls.disabled){c.hold.clear();c.local=null}
 		text(title,name);c.node.setAttribute('aria-label',name);
-		if(listed!==effects){listed=effects;fx.replaceChildren(el('option',{value:''},'None'),...effects.map(e=>el('option',{value:e.id},e.name)))}
+		if(listed!==effects){listed=effects;fx.replaceChildren(...can.rgb||anyWhite?[el('option',{value:''},'None')]:[],...effects.map(e=>el('option',{value:e.id},e.name)))}
 		const e=fxOn?effects.find(x=>x.id===s.effect):null;
 		if(s.effect!=null&&![...fx.options].some(o=>o.value===String(s.effect)))fx.append(el('option',{value:s.effect},'Effect '+s.effect));
 		text(status,!l.connected?'Out of reach':!l.state&&!c.local?'Waiting for the lamp to report':!s.on?'Off':'On, '+(isWhite?'white':fxOn?(e?e.name:'effect'):percent(s.brightness)+'%'));
@@ -447,7 +454,7 @@ function makeCard(light){
 		text(power,s.on?'Turn off':'Turn on');power.className=s.on?'':'go';
 		bright.set(s.brightness);
 		if(!near(hsToRgb(c.hue,c.sat),s.rgb,3))[c.hue,c.sat]=rgbToHs(s.rgb);
-		hue.set(c.hue);sat.set(c.sat);
+		hue.set(c.hue);sat.set(c.sat);temp.set(s.color_temp||2700);
 		sat.input.style.setProperty('--t',`linear-gradient(90deg,#fff,rgb(${hsToRgb(c.hue,100)}))`);
 		if(fxOn)c.speed=s.effect_speed;
 		speed.set(c.speed);speed.input.disabled=!fxOn;
@@ -456,12 +463,14 @@ function makeCard(light){
 		white.setAttribute('aria-pressed',isWhite);
 		const lit=s.on&&l.connected;
 		sun.className='sun'+(lit?fxOn?' lit fx':' lit':'');
-		sun.style.setProperty('--c',isWhite?'#ffeccf':`rgb(${s.rgb})`);
+		sun.style.setProperty('--c',s.mode==='color_temp'?`rgb(${kelvinRgb(s.color_temp)})`:isWhite||!can.rgb?'#ffeccf':`rgb(${s.rgb})`);
 		sun.style.opacity=lit?.45+.55*s.brightness/255:1;
 		blinkB.disabled=!up||blinking();rename.disabled=remove.disabled=!up;
 		const b=blinkText(c.id);text(note,b||c.error);note.classList.toggle('bad',!b);
 	}
-	c.paint=paint;return c;
+	c.paint=paint;
+	if(can.effect)(function load(){api('GET','/lights/'+c.id+'/effects').then(r=>{effects=r.effects;paint()}).catch(()=>{if(cards.get(c.id)===c)setTimeout(load,5000)})})();
+	return c;
 }
 function onLights(list){
 	lights=list;const ids=new Set(list.map(l=>l.id));
@@ -494,7 +503,7 @@ function makeRow(d){
 	const test=btn('Blink',()=>startBlink(r.d.address));
 	const add=btn('Add',()=>{
 		const close=()=>{r.form.remove();r.form=null;paintScan();add.focus()};
-		r.form=nameForm(freeName((lights||[]).map(l=>l.name)),'Add light',async n=>{
+		r.form=nameForm(freeName((lights||[]).map(l=>l.name),d.tested?undefined:'Light'),'Add light',async n=>{
 			const l=await api('POST','/lights',{address:r.d.address,name:n},15000);
 			r.d.added=true;close();if(l&&lights&&!lights.some(x=>x.id===l.id))onLights([...lights,l]);say(n+' is added. Find it under Lights.');
 		},close);
@@ -504,7 +513,7 @@ function makeRow(d){
 	r.paint=()=>{
 		const d=r.d,added=d.added||cards.has(d.id),n=clean(d.name)||'Unnamed device';
 		text(name,n);sig(signal,d.rssi);
-		text(meta,(d.supported?added?'Already added. ':'':'Not supported. ')+(d.model?d.model+', ':'')+d.address);
+		text(meta,(!d.supported?'Not supported. ':(added?'Already added. ':'')+(d.tested?'':'Untested model, may not work fully. '))+(d.model?d.model+', ':'')+d.address);
 		show(test,d.supported);show(add,d.supported&&!added&&!r.form);
 		add.disabled=link==='down';test.disabled=add.disabled||blinking();
 		test.setAttribute('aria-label','Blink '+n);add.setAttribute('aria-label','Add '+n);
@@ -632,7 +641,6 @@ $.ota.onsubmit=async e=>{
 };
 
 // Start
-(function loadEffects(){api('GET','/effects').then(r=>{effects=r.effects;paintAll()}).catch(()=>setTimeout(loadEffects,5000))})();
 if(chosen)route(false);
 api('GET','/info').then(onInfo).catch(()=>{if(!view){chosen=true;route(false)}});
 connect();

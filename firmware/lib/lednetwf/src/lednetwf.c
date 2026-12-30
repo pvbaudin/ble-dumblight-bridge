@@ -28,7 +28,7 @@ uint8_t lw_checksum(const uint8_t *data, size_t len)
 void lw_adv_init(lw_adv_t *out)
 {
     memset(out, 0, sizeof(*out));
-    out->product_id = LW_PRODUCT_UNKNOWN;
+    out->dev.product_id = LW_PRODUCT_UNKNOWN;
 }
 
 static int hex_digit(uint8_t c)
@@ -49,12 +49,17 @@ static bool prefix_nocase(const char *s, const char *upper_prefix)
     return true;
 }
 
-static bool name_matches(const char *name) { return prefix_nocase(name, "LEDNETWF"); }
+static bool is_iotbt_name(const char *name) { return prefix_nocase(name, "IOTB"); }
+
+static bool name_matches(const char *name)
+{
+    return prefix_nocase(name, "LEDNETWF") || prefix_nocase(name, "IOTWF") || is_iotbt_name(name);
+}
 
 /* "LEDnetWF" + 2 char generation + 4 hex product id + 6 hex MAC suffix */
 static uint16_t product_from_name(const char *name)
 {
-    if (!name_matches(name) || strlen(name) != 20) return LW_PRODUCT_UNKNOWN;
+    if (!prefix_nocase(name, "LEDNETWF") || strlen(name) != 20) return LW_PRODUCT_UNKNOWN;
     uint16_t id = 0;
     for (int i = 10; i < 14; i++) {
         int d = hex_digit((uint8_t)name[i]);
@@ -80,58 +85,83 @@ bool lw_adv_parse(const uint8_t *data, size_t len, lw_adv_t *out)
             /* Names come from strangers' devices: keep printable ASCII only. */
             for (size_t k = 0; k < n; k++) out->name[k] = (v[k] >= 0x20 && v[k] < 0x7F) ? (char)v[k] : '?';
             out->name[n] = '\0';
-        } else if (type == 0xFF && vlen >= 2 + 14 && v[1] == 0x5A) {
-            const uint8_t *m = v + 2; /* company id is little-endian: 0x5Axx */
-            out->has_mfr = true;
-            out->ble_version = m[1];
-            out->product_id = (uint16_t)(m[8] << 8 | m[9]);
-            out->fw_version = m[10];
-            out->led_version = m[11];
+        } else if ((type == 0xFF || type == 0x16) && vlen >= 2 + 14 && v[1] >= 0x5A && v[1] <= 0x5C) {
+            /* Manufacturer or service data, with the same identity block; the company id or UUID is 0x5Axx-0x5Cxx. */
+            const uint8_t *m = v + 2;
+            out->has_ident = true;
+            out->dev.ble_version = m[1];
+            out->dev.product_id = (uint16_t)(m[8] << 8 | m[9]);
+            out->dev.fw_version = m[10];
+            out->dev.led_version = m[11];
+            out->dev.flags |= LW_DEV_VERSION_KNOWN;
+            if (type == 0x16) out->dev.flags = (uint8_t)((out->dev.flags & ~LW_DEV_SEGMENT_BIT) |
+                                                         (m[13] & 0x08 ? LW_DEV_SEGMENT_BIT : 0));
         }
         i += 1 + field;
     }
-    if (out->product_id == LW_PRODUCT_UNKNOWN) out->product_id = product_from_name(out->name);
-    return name_matches(out->name) || (out->has_mfr && out->name[0] == '\0');
-}
-
-bool lw_supported(uint16_t product_id, uint8_t ble_version)
-{
-    /* Verified on hardware only for 0x27 with BLE v5+, whose firmware ignores the older 0x31 commands. */
-    return product_id == 0x27 && ble_version >= 5;
-}
-
-const char *lw_model_name(uint16_t product_id)
-{
-    switch (product_id) {
-    case 0x27: return "Ctrl_Mini_RGBW";
-    case 0x48: return "Ctrl_Mini_RGBW_Mic";
-    case 0x08:
-    case 0x3C: return "Ctrl_Mini_RGB_Mic";
-    case 0x33: return "Ctrl_Mini_RGB";
-    default: return "";
-    }
+    if (is_iotbt_name(out->name))
+        out->dev.flags |= LW_DEV_IOTBT;
+    else if (out->dev.product_id == LW_PRODUCT_UNKNOWN)
+        out->dev.product_id = product_from_name(out->name);
+    return name_matches(out->name) || (out->has_ident && out->name[0] == '\0');
 }
 
 /* ------------------------------------------------------------------ commands */
 
 static uint8_t clamp_pct(uint8_t v) { return v > 100 ? 100 : v; }
 
-/* Appends the checksum and adds the transport header. `family`: 0x0A query, 0x0B command. */
-static void finish(lw_packet_t *p, uint8_t seq, const uint8_t *cmd, uint8_t n, uint8_t family)
+void lw_frame(lw_packet_t *p, uint8_t seq, const uint8_t *cmd, uint8_t n, uint8_t family)
 {
-    uint8_t payload = n + 1;
     uint8_t *d = p->data;
     d[0] = 0x00;
     d[1] = seq;
     d[2] = 0x80; /* single complete segment */
     d[3] = 0x00;
     d[4] = 0x00;
-    d[5] = payload;
-    d[6] = payload + 1;
+    d[5] = n;
+    d[6] = n + 1;
     d[7] = family;
     memcpy(d + LW_TRANSPORT_HEADER, cmd, n);
-    d[LW_TRANSPORT_HEADER + n] = lw_checksum(cmd, n);
-    p->len = LW_TRANSPORT_HEADER + payload;
+    p->len = LW_TRANSPORT_HEADER + n;
+}
+
+size_t lw_write_part(const lw_packet_t *p, size_t *pos, size_t max, uint8_t *out)
+{
+    const size_t len = p->len;
+    if (*pos >= len) return 0;
+    if (*pos == 0 && len <= max) {
+        memcpy(out, p->data, len);
+        *pos = len;
+        return len;
+    }
+    size_t n;
+    if (*pos == 0) {
+        memcpy(out, p->data, max);
+        out[0] = 0x40;
+        out[2] = 0x00;
+        out[6] = (uint8_t)(max - LW_TRANSPORT_HEADER + 1);
+        *pos = max;
+        return max;
+    }
+    const size_t step = max - 5, index = 1 + (*pos - max) / step;
+    n = len - *pos < step ? len - *pos : step;
+    out[0] = 0x40;
+    out[1] = p->data[1];
+    out[2] = *pos + n == len ? 0x80 : 0x00;
+    out[3] = (uint8_t)index;
+    out[4] = (uint8_t)n;
+    memcpy(out + 5, p->data + *pos, n);
+    *pos += n;
+    return n + 5;
+}
+
+/* With the checksum. */
+static void finish(lw_packet_t *p, uint8_t seq, const uint8_t *cmd, uint8_t n, uint8_t family)
+{
+    uint8_t b[16];
+    memcpy(b, cmd, n);
+    b[n] = lw_checksum(cmd, n);
+    lw_frame(p, seq, b, n + 1, family);
 }
 
 static void unified(lw_packet_t *p, uint8_t seq, uint8_t mode, uint16_t hs, uint8_t b4, uint8_t b5, uint8_t b6,
@@ -231,7 +261,7 @@ static bool parse_state(const uint8_t *d, size_t len, lw_state_t *out)
         .g = d[7],
         .b = d[8],
         .white = d[9],
-        .speed_raw = d[5],
+        .speed_pct = lw_speed_from_raw(d[5]),
     };
     if (d[3] >= LW_EFFECT_FIRST && d[3] <= LW_EFFECT_LAST) {
         s.mode = LW_MODE_EFFECT;
@@ -266,17 +296,23 @@ static size_t json_payload(const uint8_t *d, size_t len, uint8_t *out, size_t ca
     return n;
 }
 
+size_t lw_unwrap(const uint8_t *data, size_t len, uint8_t *out, size_t cap)
+{
+    if (len <= LW_TRANSPORT_HEADER) return 0;
+    const uint8_t *p = data + LW_TRANSPORT_HEADER;
+    size_t n = len - LW_TRANSPORT_HEADER;
+    if (p[0] == '{') return json_payload(p, n, out, cap);
+    if (n > cap) n = cap;
+    memcpy(out, p, n);
+    return n;
+}
+
 lw_rx_t lw_parse_notification(const uint8_t *data, size_t len, lw_state_t *out)
 {
     if (len <= LW_TRANSPORT_HEADER) return LW_RX_BAD;
-    const uint8_t *p = data + LW_TRANSPORT_HEADER;
-    size_t n = len - LW_TRANSPORT_HEADER;
-    uint8_t buf[32];
-    if (p[0] == '{') {
-        n = json_payload(p, n, buf, sizeof(buf));
-        if (n == 0) return LW_RX_IGNORED;
-        p = buf;
-    }
+    uint8_t p[LW_MAX_REPORT];
+    size_t n = lw_unwrap(data, len, p, sizeof(p));
+    if (n == 0) return LW_RX_IGNORED;
     if (p[0] == 0x81) return parse_state(p, n, out) ? LW_RX_STATE : LW_RX_BAD;
     if (p[0] == 0xF0) return LW_RX_ACK;
     return LW_RX_IGNORED;

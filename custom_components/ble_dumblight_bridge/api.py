@@ -134,6 +134,7 @@ class LightState:
     rgb: tuple[int, int, int]
     effect: int | None
     effect_speed: int
+    color_temp: int | None
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Self:
@@ -147,6 +148,7 @@ class LightState:
             rgb=(int(red), int(green), int(blue)),
             effect=None if effect is None else int(effect),
             effect_speed=int(data["effect_speed"]),
+            color_temp=data.get("color_temp"),
         )
 
 
@@ -163,6 +165,9 @@ class BridgeLight:
     ble_version: int | None
     connected: bool
     rssi: int | None
+    modes: frozenset[str]
+    fades: bool
+    tested: bool
     state: LightState | None
 
     @classmethod
@@ -179,6 +184,10 @@ class BridgeLight:
             ble_version=data["ble_version"],
             connected=bool(data["connected"]),
             rssi=data["rssi"],
+            # Firmware 0.1 has none of these, and supports a single model.
+            modes=frozenset(data.get("modes", ("rgb", "white", "effect"))),
+            fades=bool(data.get("fades", True)),
+            tested=bool(data.get("tested", True)),
             state=None if state is None else LightState.from_dict(state),
         )
 
@@ -267,9 +276,13 @@ class DumblightBridgeClient:
         except (KeyError, TypeError, ValueError) as err:
             raise DumblightBridgeResponseError(f"Malformed info: {err!r}") from err
 
-    async def get_effects(self) -> list[Effect]:
-        """Return the effects the lights support."""
-        data = await self._request("GET", "effects")
+    async def get_effects(self, light_id: str) -> list[Effect]:
+        """Return the effects of a light."""
+        try:
+            data = await self._request("GET", f"lights/{light_id}/effects")
+        except NotFoundError:
+            # Firmware 0.1 has one list for all lights.
+            data = await self._request("GET", "effects")
         try:
             return [Effect.from_dict(item) for item in data["effects"]]
         except (KeyError, TypeError, ValueError) as err:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
 from contextlib import aclosing
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -63,7 +64,8 @@ class DumblightBridgeCoordinator(DataUpdateCoordinator[BridgeData]):
             hass, LOGGER, config_entry=entry, name=entry.title, update_interval=None
         )
         self.client = client
-        self.effects: dict[int, str] = {}
+        # By light id, then by effect id.
+        self.effects: dict[str, dict[int, str]] = {}
         # Uptime has a one second resolution and travels with some delay; do not let
         # that move the computed start time around.
         self._last_restart = ignore_variance(
@@ -82,9 +84,8 @@ class DumblightBridgeCoordinator(DataUpdateCoordinator[BridgeData]):
                     translation_placeholders={"version": str(info.api)},
                 )
             self._check_identity(info)
-            if not self.effects:
-                await self._async_load_effects()
             lights = await self.client.get_lights()
+            await self._async_load_effects(lights)
         except DumblightBridgeError as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
@@ -104,10 +105,19 @@ class DumblightBridgeCoordinator(DataUpdateCoordinator[BridgeData]):
                 f"Another bridge ({info.name}) answers at {self.client.base_url}"
             )
 
-    async def _async_load_effects(self) -> None:
-        self.effects = {
-            effect.id: effect.name for effect in await self.client.get_effects()
-        }
+    async def _async_load_effects(self, lights: Iterable[BridgeLight]) -> None:
+        """Read the effects of lights that are new here."""
+        known = self.effects
+        effects: dict[str, dict[int, str]] = {}
+        for light in lights:
+            if light.id in known:
+                effects[light.id] = known[light.id]
+            elif "effect" in light.modes:
+                effects[light.id] = {
+                    effect.id: effect.name
+                    for effect in await self.client.get_effects(light.id)
+                }
+        self.effects = effects
 
     async def async_listen(self) -> Never:
         """Follow the WebSocket for as long as the config entry is loaded."""
@@ -138,14 +148,16 @@ class DumblightBridgeCoordinator(DataUpdateCoordinator[BridgeData]):
         """Merge an event into the data."""
         match event:
             case LightsEvent(lights):
+                await self._async_load_effects(lights)
                 self._async_set_data(
                     replace(self.data, lights={light.id: light for light in lights})
                 )
             case InfoEvent(info):
                 self._check_identity(info)
                 if info.version != self.data.info.version:
-                    # New firmware may come with a different list of effects.
-                    await self._async_load_effects()
+                    # New firmware may come with different effects.
+                    self.effects = {}
+                    await self._async_load_effects(self.data.lights.values())
                 data = replace(
                     self.data, info=info, last_restart=self._last_restart(info.uptime)
                 )

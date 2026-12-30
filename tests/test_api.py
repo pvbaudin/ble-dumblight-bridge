@@ -55,13 +55,25 @@ async def test_reads(client: DumblightBridgeClient) -> None:
     info = await client.get_info()
     assert info.id == "a0a3b3a1b2c3"
     assert info.wifi.rssi == -52
-    assert (await client.get_effects())[0] == Effect(
+    assert (await client.get_effects(LIGHT_1))[0] == Effect(
         id=37, name="Seven color cross fade"
     )
     (light,) = await client.get_lights()
     assert light.address == "08:B6:1F:0A:1B:2C"
     assert light.state
     assert light.state.rgb == (255, 80, 0)
+
+
+async def test_firmware_0_1(bridge: FakeBridge, client: DumblightBridgeClient) -> None:
+    """It has one model, and does not describe what that can do."""
+    bridge.old = True
+    for key in ("modes", "fades", "tested"):
+        del bridge.lights[0][key]
+    (light,) = await client.get_lights()
+    assert light.modes == {"rgb", "white", "effect"}
+    assert light.fades
+    assert light.tested
+    assert len(await client.get_effects(LIGHT_1)) == 2
 
 
 async def test_light_without_state(
@@ -123,12 +135,17 @@ async def test_error_without_contract_body(
 async def test_malformed_responses(
     bridge: FakeBridge, client: DumblightBridgeClient, body: str
 ) -> None:
-    for path in ("/api/info", "/api/effects", "/api/lights", STATE_PATH):
+    for path in (
+        "/api/info",
+        f"/api/lights/{LIGHT_1}/effects",
+        "/api/lights",
+        STATE_PATH,
+    ):
         bridge.overrides[path] = (200, body)
     with pytest.raises(DumblightBridgeResponseError):
         await client.get_info()
     with pytest.raises(DumblightBridgeResponseError):
-        await client.get_effects()
+        await client.get_effects(LIGHT_1)
     with pytest.raises(DumblightBridgeResponseError):
         await client.get_lights()
     with pytest.raises(DumblightBridgeResponseError):

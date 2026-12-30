@@ -8,13 +8,14 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ble_dumblight_bridge.const import DOMAIN
+from homeassistant.components.light import LightEntityFeature
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.state import async_reproduce_state
 
-from .fake_bridge import BRIDGE_ID, LIGHT_1, FakeBridge
+from .fake_bridge import BRIDGE_ID, LIGHT_1, LIGHT_2, FakeBridge, make_light
 from .helpers import LIGHT, wait_for, wait_for_state
 
 STATE_PATH = f"/api/lights/{LIGHT_1}/state"
@@ -312,3 +313,93 @@ async def test_signal_sensors(
     bridge.info["wifi"]["rssi"] = 0
     await bridge.push_info()
     await wait_for_state(hass, wifi, "unknown")
+
+
+async def _load_model(
+    hass: HomeAssistant,
+    bridge: FakeBridge,
+    entry: MockConfigEntry,
+    modes: list[str],
+    **state: Any,
+) -> dict[str, Any]:
+    bridge.lights[0] |= {"modes": modes, "fades": False, "tested": False}
+    bridge.lights[0]["state"] |= state
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await bridge.wait_connected()
+    return dict(hass.states.get(LIGHT).attributes)
+
+
+async def test_model_with_color_temperature(
+    hass: HomeAssistant, bridge: FakeBridge, entry: MockConfigEntry
+) -> None:
+    attributes = await _load_model(
+        hass, bridge, entry, ["rgb", "color_temp", "effect"], color_temp=3000
+    )
+    assert set(attributes["supported_color_modes"]) == {"rgb", "color_temp"}
+    assert attributes["supported_features"] == LightEntityFeature.EFFECT
+    assert attributes["min_color_temp_kelvin"] == 2700
+    assert attributes["max_color_temp_kelvin"] == 6500
+
+    await call_light(hass, "turn_on", color_temp_kelvin=4000, brightness=90)
+    assert bridge.requests[-1][2] == {"on": True, "color_temp": 4000, "brightness": 90}
+    attributes = hass.states.get(LIGHT).attributes
+    assert attributes["color_mode"] == "color_temp"
+    assert attributes["color_temp_kelvin"] == 4000
+
+
+async def test_model_with_only_brightness(
+    hass: HomeAssistant, bridge: FakeBridge, entry: MockConfigEntry
+) -> None:
+    attributes = await _load_model(hass, bridge, entry, [], mode="brightness")
+    assert attributes["supported_color_modes"] == ["brightness"]
+    assert attributes["color_mode"] == "brightness"
+    assert attributes["supported_features"] == 0
+    assert "effect_list" not in attributes
+    assert hass.states.get(SPEED) is None
+
+    # Lights without fades of their own do not get a transition.
+    await call_light(hass, "turn_on", brightness=90)
+    await call_light(hass, "turn_off", transition=3)
+    assert [body for _, _, body in bridge.requests] == [
+        {"on": True, "brightness": 90},
+        {"on": False},
+    ]
+
+
+async def test_model_with_only_white(
+    hass: HomeAssistant, bridge: FakeBridge, entry: MockConfigEntry
+) -> None:
+    attributes = await _load_model(
+        hass, bridge, entry, ["white", "effect"], mode="white"
+    )
+    assert attributes["supported_color_modes"] == ["brightness"]
+    assert attributes["color_mode"] == "brightness"
+    await set_state(hass, bridge, mode="effect", effect=38)
+    await call_light(hass, "turn_on", effect="off")
+    assert bridge.requests[-1][2] == {"on": True, "white": True}
+
+
+async def test_model_with_only_effects(
+    hass: HomeAssistant, bridge: FakeBridge, entry: MockConfigEntry
+) -> None:
+    attributes = await _load_model(hass, bridge, entry, ["effect"], mode="brightness")
+    assert attributes["effect_list"] == ["Seven color cross fade", "Red gradual change"]
+    await call_light(hass, "turn_on", effect="Red gradual change")
+    assert bridge.requests[-1][2] == {"on": True, "effect": 38}
+    assert hass.states.get(LIGHT).attributes["effect"] == "Red gradual change"
+
+
+async def test_lamps_have_their_own_effects(
+    hass: HomeAssistant, bridge: FakeBridge, loaded: MockConfigEntry
+) -> None:
+    """A lamp added later gets the list of its model."""
+    bridge.overrides[f"/api/lights/{LIGHT_2}/effects"] = (
+        200,
+        {"effects": [{"id": 1, "name": "Meteor"}]},
+    )
+    bridge.lights.append(make_light(LIGHT_2, "Strip"))
+    await bridge.push_lights()
+    await wait_for_state(hass, "light.strip", "on")
+    assert hass.states.get("light.strip").attributes["effect_list"] == ["off", "Meteor"]
+    assert "Meteor" not in hass.states.get(LIGHT).attributes["effect_list"]

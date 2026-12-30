@@ -4,15 +4,20 @@
 #include <string.h>
 
 #define SETTLE_MARGIN_MS 600
+#define KELVIN_TOLERANCE 60
+#define SPEED_TOLERANCE 2
 #define COLOUR_TOLERANCE 4 /* the lamp rounds hue, saturation and brightness to whole units */
 
-void light_state_init(light_state_t *s)
+void light_state_init(light_state_t *s, const lw_dev_t *d)
 {
+    const lw_caps_t c = lw_caps(d);
     memset(s, 0, sizeof(*s));
-    s->mode = LW_MODE_RGB;
+    s->mode = c.rgb ? LW_MODE_RGB : c.white || c.color_temp ? LW_MODE_WHITE : LW_MODE_DIM;
+    s->kelvin = LW_KELVIN_MIN;
     s->brightness = 255;
     s->r = s->g = s->b = 255;
-    s->effect = LW_EFFECT_FIRST;
+    lw_effect_t first;
+    s->effect = lw_effect_next(d, &(int){0}, &first) ? first.id : 0;
     s->effect_speed = 50;
 }
 
@@ -46,6 +51,16 @@ bool light_req_empty(const light_req_t *r)
 
 static bool is_off(const light_req_t *r) { return r->has_on && !r->on; }
 
+const char *light_req_check(const light_req_t *r, const lw_dev_t *d)
+{
+    const lw_caps_t c = lw_caps(d);
+    if (r->mode == REQ_RGB && !c.rgb) return "this light has no colours";
+    if (r->mode == REQ_WHITE && !c.white && !c.color_temp) return "this light has no separate white";
+    if (r->mode == REQ_WHITE && r->kelvin && !c.color_temp) return "this light has no colour temperature";
+    if (r->mode == REQ_EFFECT && !lw_effect_exists(d, r->effect)) return "this light has no such effect";
+    return NULL;
+}
+
 void light_req_merge(light_req_t *p, const light_req_t *n)
 {
     if (is_off(n) || is_off(p)) {
@@ -66,6 +81,7 @@ void light_req_merge(light_req_t *p, const light_req_t *n)
         p->r = n->r;
         p->g = n->g;
         p->b = n->b;
+        if (n->kelvin) p->kelvin = n->kelvin;
         p->effect = n->effect;
     }
     if (n->has_speed) {
@@ -85,16 +101,32 @@ static void set_colour(light_state_t *s, uint8_t r, uint8_t g, uint8_t b)
     s->b = (uint8_t)((b * 255 + max / 2) / max);
 }
 
-void light_plan(light_state_t *s, const light_req_t *r, uint8_t *seq, uint32_t now, lw_packet_t *out)
+/* Anything beyond power: brightness, a colour, an effect or its speed. */
+static bool has_content(const light_state_t *s, const light_req_t *r)
+{
+    return r->mode != REQ_KEEP_MODE || r->has_brightness || (r->has_speed && s->mode == LW_MODE_EFFECT);
+}
+
+bool light_needs_power(const light_state_t *s, const lw_dev_t *d, const light_req_t *r)
+{
+    return !s->on && !is_off(r) && has_content(s, r) && !lw_colour_switches_on(d);
+}
+
+void light_plan(light_state_t *s, const lw_dev_t *d, const light_req_t *r, uint8_t *seq, uint32_t now,
+                lw_packet_t *out)
 {
     uint32_t power_fade = r->has_fade ? r->fade : LW_FADE_DEFAULT_POWER;
     uint32_t fade = r->has_fade ? r->fade : LW_FADE_DEFAULT_LIGHT;
     if (power_fade > LW_FADE_MAX) power_fade = LW_FADE_MAX;
     if (fade > LW_FADE_MAX) fade = LW_FADE_MAX;
+    if (!lw_caps(d).fades) {
+        power_fade = LW_FADE_DEFAULT_POWER;
+        fade = 0;
+    }
     uint32_t longest = 0;
 
     if (is_off(r)) {
-        lw_build_power(out, ++*seq, false, power_fade);
+        lw_power(out, d, ++*seq, false, power_fade);
         if (r->has_speed) s->effect_speed = r->speed > 100 ? 100 : r->speed; /* for the next effect */
         s->on = false;
         longest = power_fade;
@@ -106,26 +138,32 @@ void light_plan(light_state_t *s, const light_req_t *r, uint8_t *seq, uint32_t n
             set_colour(s, r->r, r->g, r->b);
         } else if (r->mode == REQ_WHITE) {
             s->mode = LW_MODE_WHITE;
+            if (r->kelvin) s->kelvin = r->kelvin;
         } else if (r->mode == REQ_EFFECT) {
             s->mode = LW_MODE_EFFECT;
             s->effect = r->effect;
         }
         s->on = true;
 
-        bool content = r->mode != REQ_KEEP_MODE || r->has_brightness ||
-                       (r->has_speed && s->mode == LW_MODE_EFFECT);
+        bool content = has_content(s, r);
         if (!content) {
-            lw_build_power(out, ++*seq, true, power_fade);
+            lw_power(out, d, ++*seq, true, power_fade);
             longest = power_fade;
         }
         if (content) {
-            /* This also switches the lamp on when it is off, fading in from black. */
+            /* On our lamp this also switches it on when it is off, fading in from black. */
             lw_packet_t *p = out;
             uint8_t pct = light_pct(s->brightness);
             switch (s->mode) {
-            case LW_MODE_WHITE: lw_build_white(p, ++*seq, pct, fade); break;
-            case LW_MODE_EFFECT: lw_build_effect(p, ++*seq, s->effect, s->effect_speed, pct); break;
-            default: lw_build_rgb(p, ++*seq, s->r, s->g, s->b, pct, fade); break;
+            case LW_MODE_WHITE:
+                if (lw_caps(d).color_temp)
+                    lw_color_temp(p, d, ++*seq, s->kelvin, pct);
+                else
+                    lw_white(p, d, ++*seq, pct, fade);
+                break;
+            case LW_MODE_DIM: lw_brightness(p, d, ++*seq, pct); break;
+            case LW_MODE_EFFECT: lw_effect(p, d, ++*seq, s->effect, s->effect_speed, pct); break;
+            default: lw_rgb(p, d, ++*seq, s->r, s->g, s->b, pct, fade); break;
             }
             if (fade > longest && s->mode != LW_MODE_EFFECT) longest = fade;
         }
@@ -158,18 +196,21 @@ bool light_report(light_state_t *s, const lw_state_t *rep, uint32_t now)
             s->brightness = from_level(max);
             set_colour(s, rep->r, rep->g, rep->b);
         }
-    } else if (rep->mode == LW_MODE_WHITE) {
+    } else if (rep->mode == LW_MODE_WHITE || rep->mode == LW_MODE_DIM) {
         if (rep->white > 0) {
-            if (s->mode != LW_MODE_WHITE || !near(rep->white, light_pct(s->brightness) * 255 / 100, COLOUR_TOLERANCE))
+            if (s->mode != rep->mode || !near(rep->white, light_pct(s->brightness) * 255 / 100, COLOUR_TOLERANCE))
                 s->brightness = from_level(rep->white);
-            s->mode = LW_MODE_WHITE;
+            s->mode = rep->mode;
+            if (rep->kelvin && abs(rep->kelvin - s->kelvin) > KELVIN_TOLERANCE) s->kelvin = rep->kelvin;
         }
     } else if (rep->mode == LW_MODE_EFFECT) {
         s->mode = LW_MODE_EFFECT;
         s->effect = rep->effect;
-        if (rep->speed_raw != lw_speed_to_raw(s->effect_speed)) s->effect_speed = lw_speed_from_raw(rep->speed_raw);
+        /* the lamp knows fewer speeds than we do */
+        if (rep->speed_pct != LW_SPEED_UNKNOWN && !near(rep->speed_pct, s->effect_speed, SPEED_TOLERANCE))
+            s->effect_speed = rep->speed_pct;
     }
     return before.known != s->known || before.on != s->on || before.mode != s->mode ||
            before.brightness != s->brightness || before.r != s->r || before.g != s->g || before.b != s->b ||
-           before.effect != s->effect || before.effect_speed != s->effect_speed;
+           before.kelvin != s->kelvin || before.effect != s->effect || before.effect_speed != s->effect_speed;
 }

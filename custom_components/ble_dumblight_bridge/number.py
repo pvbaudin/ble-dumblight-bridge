@@ -40,7 +40,11 @@ async def async_setup_entry(
     async_add_lamp_entities(
         coordinator,
         async_add_entities,
-        lambda light_id: [EffectSpeedNumber(coordinator, light_id, EFFECT_SPEED)],
+        lambda light_id: (
+            [EffectSpeedNumber(coordinator, light_id, EFFECT_SPEED)]
+            if "effect" in coordinator.data.lights[light_id].modes
+            else []
+        ),
     )
 
 

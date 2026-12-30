@@ -17,6 +17,21 @@ retries next to the lamp instead of across the network. The proxy remains a good
 - **Logic in plain C libraries** (`firmware/lib`): protocol, light model, JSON codec, DNS and header checks have no
   ESP dependencies and are tested on the host with sanitizers. `firmware/src` holds only what needs hardware.
 
+## Models
+
+- **Everything about a model is data or a pure function.** `lw_dev_t` holds what the advertisement says (product, versions,
+  name family); `lw_models.c` turns it plus a command into bytes. The rest of the firmware asks `lw_caps()` what a light
+  can do, and never looks at product ids.
+- **Untested models are checked against the original project, not against our reading of it.** `tools/gen_models.py` runs
+  the device class of `lednetwf_ble` for each model and records about 7,800 packets; the C code must build the same bytes.
+  That catches porting mistakes, but not mistakes in the original.
+- **Reports are only believed where their format is known** from captures; otherwise only on/off is read. A wrong guess
+  would make the page and Home Assistant jump to wrong colours.
+- An untested light that never answers a query is still controlled, with the state we sent. For the tested one silence
+  means a broken link.
+- Only our own lamp is known to switch on with a colour command. Others get a power command first.
+- Brightness is perceived brightness: the lamp gets its square. One curve for all models.
+
 ## BLE manager
 
 - One task owns all link state. NimBLE callbacks only post events to its queue, so there is no locking inside the

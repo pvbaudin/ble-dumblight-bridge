@@ -14,5 +14,5 @@ bool api_parse_address(const char *address, char id[ID_LEN]);
 cJSON *api_light(const light_view_t *v);
 cJSON *api_lights(const light_view_t *v, int n); /* bare array */
 cJSON *api_found(const found_view_t *v, int n);  /* bare array */
-cJSON *api_effects(void);                        /* {"effects": [...]} */
+cJSON *api_effects(const lw_dev_t *d);           /* {"effects": [...]} */
 void api_format_address(const char *id, char out[18]);

@@ -34,8 +34,8 @@ static void test_state_rejects(void)
     const char *bad[] = {
         "nonsense", "[]", "{}", "{\"transition\":1}", "{\"on\":1}", "{\"brightness\":0}", "{\"brightness\":256}",
         "{\"brightness\":1.5}", "{\"brightness\":\"9\"}", "{\"brightness\":1e300}", "{\"rgb\":[1,2]}",
-        "{\"rgb\":[1,2,256]}", "{\"rgb\":[1,2,null]}", "{\"rgb\":\"red\"}", "{\"white\":false}", "{\"effect\":36}",
-        "{\"effect\":57}", "{\"effect\":null}", "{\"effect_speed\":101}", "{\"on\":true,\"transition\":-1}",
+        "{\"rgb\":[1,2,256]}", "{\"rgb\":[1,2,null]}", "{\"rgb\":\"red\"}", "{\"white\":false}", "{\"effect\":0}",
+        "{\"effect\":1000}", "{\"color_temp\":100}", "{\"color_temp\":3000,\"white\":true}", "{\"effect\":null}", "{\"effect_speed\":101}", "{\"on\":true,\"transition\":-1}",
         "{\"on\":true,\"transition\":601}", "{\"rgb\":[1,2,3],\"white\":true}", "{\"effect\":37,\"white\":true}",
     };
     light_req_t r;
@@ -98,12 +98,13 @@ static void expect_json(cJSON *j, const char *want)
 
 static void test_light_json(void)
 {
-    light_view_t v = {.id = "08b61fd4e5f6", .name = "Desk \"1\"", .product_id = 39, .ble_version = 5,
-                      .fw_version = 0x14, .led_version = 1, .connected = true, .rssi = -50};
-    light_state_init(&v.state);
+    light_view_t v = {.id = "08b61fd4e5f6", .name = "Desk \"1\"", .dev = {.product_id = 39, .ble_version = 5, .fw_version = 0x14, .led_version = 1},
+                      .connected = true, .rssi = -50};
+    light_state_init(&v.state, &v.dev);
     expect_json(api_light(&v),
                 "{\"id\":\"08b61fd4e5f6\",\"address\":\"08:B6:1F:D4:E5:F6\",\"name\":\"Desk \\\"1\\\"\",\"model\":"
-                "\"Ctrl_Mini_RGBW\",\"product_id\":39,\"firmware\":\"14.01\",\"ble_version\":5,\"connected\":true,"
+                "\"Ctrl_Mini_RGBW\",\"product_id\":39,\"firmware\":\"14.01\",\"ble_version\":5,\"tested\":true,"
+                "\"modes\":[\"rgb\",\"white\",\"effect\"],\"fades\":true,\"connected\":true,"
                 "\"rssi\":-50,\"state\":null}");
     v.state.known = true;
     v.state.mode = LW_MODE_EFFECT;
@@ -120,8 +121,9 @@ static void test_found_json(void)
     lw_adv_init(&f.adv);
     expect_json(api_found(&f, 1),
                 "[{\"address\":\"08:B6:1F:D4:E5:F6\",\"id\":\"08b61fd4e5f6\",\"name\":\"\",\"rssi\":-48,"
-                "\"product_id\":null,\"model\":\"\",\"ble_version\":null,\"supported\":false,\"added\":false}]");
-    cJSON *e = api_effects();
+                "\"product_id\":null,\"model\":\"\",\"ble_version\":null,\"supported\":false,\"tested\":false,"
+                "\"added\":false}]");
+    cJSON *e = api_effects(&(lw_dev_t){.product_id = 39, .ble_version = 5});
     TEST_ASSERT_EQUAL(20, cJSON_GetArraySize(cJSON_GetObjectItem(e, "effects")));
     cJSON_Delete(e);
 }

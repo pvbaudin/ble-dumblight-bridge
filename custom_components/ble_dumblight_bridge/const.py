@@ -11,6 +11,8 @@ LOGGER = logging.getLogger(__package__)
 SUPPORTED_API_VERSION: Final = 1
 
 # Longest fade the bridge accepts, in seconds.
+MIN_KELVIN = 2700
+MAX_KELVIN = 6500
 MAX_TRANSITION: Final = 600
 
 # WebSocket reconnect delays, in seconds.

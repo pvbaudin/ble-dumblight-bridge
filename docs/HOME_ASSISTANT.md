@@ -42,8 +42,8 @@ Each lamp has:
 
 | Entity | What it does |
 |---|---|
-| Light | Power, brightness, color, white channel, effects and transitions |
-| Effect speed (number) | 0 to 100 %, where 100 is the fastest |
+| Light | Power and brightness, and what the model has of color, white, color temperature, effects and transitions |
+| Effect speed (number) | 0 to 100 %, where 100 is the fastest. Only for lights with effects |
 | Identify (button) | Blinks the lamp for about 4 seconds |
 | Bluetooth signal (sensor) | Signal strength between the bridge and the lamp. Disabled by default |
 
@@ -59,6 +59,7 @@ To use a disabled sensor, open it from the device page and enable it in its sett
 
 ### Notes on the light
 
+- [Most models are untested](LIGHTS.md).
 - Color and white are separate modes. To select the white channel in an action, use `white` with a brightness from
   1 to 255:
 

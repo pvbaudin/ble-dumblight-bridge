@@ -12,7 +12,7 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
 
 test('stays within the size budget', () => {
   const raw = Buffer.byteLength(html), gz = gzipSync(html, { level: 9 }).length;
-  assert.ok(raw < 40 * 1024, `raw size is ${raw}`);
+  assert.ok(raw < 44 * 1024, `raw size is ${raw}`);
   assert.ok(gz < 16 * 1024, `gzipped size is ${gz}`);
 });
 
@@ -53,6 +53,7 @@ test('names: validation by bytes, and hidden characters made visible', () => {
   assert.equal(L.clean('a\u202eb\u0000c'), 'a\ufffdb\ufffdc');
   assert.equal(L.clean(null), '');
   assert.equal(L.freeName(['Sunset lamp', 'Sunset lamp 2']), 'Sunset lamp 3');
+  assert.equal(L.freeName(['Light'], 'Light'), 'Light 2');
 });
 
 test('Wi-Fi password rules', () => {
@@ -73,6 +74,7 @@ test('Wi-Fi outcome ignores the previous network', () => {
 
 test('merging requests keeps modes exclusive', () => {
   assert.deepEqual(plain(L.mergePatch({ rgb: [1, 2, 3], brightness: 9 }, { white: true })), { brightness: 9, white: true });
+  assert.deepEqual(plain(L.mergePatch({ rgb: [1, 2, 3] }, { color_temp: 3000 })), { color_temp: 3000 });
   assert.deepEqual(plain(L.mergePatch({ on: false }, { brightness: 5 })), { brightness: 5 });
   assert.deepEqual(plain(L.mergePatch({ brightness: 5, transition: 3 }, { on: false })), { brightness: 5, on: false });
 });
@@ -80,6 +82,8 @@ test('merging requests keeps modes exclusive', () => {
 test('optimistic state', () => {
   const s = { on: false, mode: 'rgb', brightness: 10, rgb: [255, 0, 0], effect: null, effect_speed: 50 };
   assert.deepEqual(plain(L.applyPatch(s, { white: true })), { ...s, on: true, mode: 'white' });
+  assert.deepEqual(plain(L.applyPatch({ ...s, color_temp: 3000 }, { white: true })), { ...s, on: true, mode: 'color_temp', color_temp: 3000 });
+  assert.deepEqual(plain(L.applyPatch(s, { color_temp: 5000 })), { ...s, on: true, mode: 'color_temp', color_temp: 5000 });
   assert.deepEqual(plain(L.applyPatch(s, { effect: 40 })), { ...s, on: true, mode: 'effect', effect: 40 });
   assert.equal(L.applyPatch(s, { on: false }).on, false);
 });

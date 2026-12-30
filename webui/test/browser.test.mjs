@@ -42,6 +42,18 @@ run('lights: power, presets, white, effect, fade', {}, async ({ page, sent }) =>
   await select(1, 10); await page.click('Golden', '.lamp'); await expect({ rgb: [255, 150, 0], transition: 10 });
 });
 
+run('lights: only the controls a model has', { models: true }, async ({ page, sent }) => {
+  await page.until("document.querySelectorAll('.lamp').length === 2 && document.querySelectorAll('.lamp select option').length === 21");
+  const labels = (n) => page.evaluate(`[...document.querySelectorAll('.lamp:nth-of-type(${n}) fieldset label')].map(l=>l.firstChild.textContent)`);
+  assert.deepEqual(await labels(1), ['Brightness', 'Colour', 'Colour strength', 'White, warm to cool', 'Effect', 'Effect speed']);
+  assert.deepEqual(await labels(2), ['Brightness']);
+  assert.equal(await page.evaluate("document.querySelectorAll('.lamp:nth-of-type(2) .sw, .lamp:nth-of-type(2) details').length"), 0);
+  await page.evaluate("(()=>{const i=document.querySelectorAll('.lamp input[type=range]')[3];i.value=5000;i.dispatchEvent(new Event('input'));i.dispatchEvent(new Event('change'))})()");
+  for (let i = 0; i < 60 && !sent('POST', '/lights/08b61f0a1b35/state').length; i++) await new Promise((r) => setTimeout(r, 25));
+  assert.deepEqual(sent('POST', '/lights/08b61f0a1b35/state').at(-1).body, { color_temp: 5000 });
+  await page.until(`${text('.lamp .wall p')} === 'On, white'`);
+});
+
 run('sliders: throttled, final value sent, not moved by incoming updates', {}, async ({ page, control, sent }) => {
   await ready(page);
   const { x, y, w } = await slider(page), value = "document.querySelector('.lamp input[type=range]').value";
@@ -105,6 +117,8 @@ run('add: scan, sorting, unsupported, blink and add', { path: '/#add' }, async (
   const rows = await page.evaluate("[...document.querySelectorAll('#found li')].map(l=>({t:l.innerText,b:[...l.querySelectorAll('button')].filter(b=>b.offsetParent).map(b=>b.textContent)}))");
   assert.deepEqual(rows.map((r) => r.b), [['Blink'], ['Blink', 'Add'], [], ['Blink', 'Add'], []]);
   assert.match(rows[2].t, /Not supported/);
+  assert.match(rows[3].t, /Untested model/);
+  assert.ok(rows.filter((r) => r.t.includes('Untested')).length === 1);
   await page.click('Blink', '#found li:nth-child(2)');
   for (const s of ['Connecting', 'Blinking now', 'Finished']) await page.until(`${text('#found li:nth-child(2) .note')}.includes('${s}')`);
   await page.click('Add', '#found li:nth-child(2)'); await page.type('Hallway'); await page.click('Add light');

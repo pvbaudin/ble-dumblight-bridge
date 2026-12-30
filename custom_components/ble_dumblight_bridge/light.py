@@ -6,6 +6,7 @@ from typing import Any
 
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
+    ATTR_COLOR_TEMP_KELVIN,
     ATTR_EFFECT,
     ATTR_RGB_COLOR,
     ATTR_TRANSITION,
@@ -19,7 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN, MAX_TRANSITION
+from .const import DOMAIN, MAX_KELVIN, MAX_TRANSITION, MIN_KELVIN
 from .coordinator import DumblightBridgeConfigEntry
 from .entity import LampEntity, async_add_lamp_entities, async_send
 
@@ -28,8 +29,7 @@ PARALLEL_UPDATES = 0
 _COLOR_MODES = {
     "rgb": ColorMode.RGB,
     "white": ColorMode.WHITE,
-    # Home Assistant's way to say that only the brightness of an effect can change.
-    "effect": ColorMode.BRIGHTNESS,
+    "color_temp": ColorMode.COLOR_TEMP,
 }
 
 
@@ -48,12 +48,33 @@ async def async_setup_entry(
 
 
 class LampLight(LampEntity, LightEntity):
-    """A sunset lamp."""
+    """A lamp."""
 
     _attr_name = None
     _attr_translation_key = "lamp"
-    _attr_supported_color_modes = {ColorMode.RGB, ColorMode.WHITE}
-    _attr_supported_features = LightEntityFeature.EFFECT | LightEntityFeature.TRANSITION
+    _attr_min_color_temp_kelvin = MIN_KELVIN
+    _attr_max_color_temp_kelvin = MAX_KELVIN
+
+    @property
+    def supported_color_modes(self) -> set[ColorMode]:
+        """Return what this model can do."""
+        modes = {
+            color_mode
+            for mode, color_mode in _COLOR_MODES.items()
+            if mode in self.light.modes
+        }
+        # Home Assistant allows white only next to colors.
+        return modes if modes - {ColorMode.WHITE} else {ColorMode.BRIGHTNESS}
+
+    @property
+    def supported_features(self) -> LightEntityFeature:
+        """Return if this model has effects and fades."""
+        features = LightEntityFeature(0)
+        if "effect" in self.light.modes:
+            features |= LightEntityFeature.EFFECT
+        if self.light.fades:
+            features |= LightEntityFeature.TRANSITION
+        return features
 
     @property
     def is_on(self) -> bool | None:
@@ -70,7 +91,10 @@ class LampLight(LampEntity, LightEntity):
         """Return the active color mode."""
         if self.light.state is None:
             return None
-        return _COLOR_MODES.get(self.light.state.mode, ColorMode.UNKNOWN)
+        mode = _COLOR_MODES.get(self.light.state.mode)
+        # For effects this is Home Assistant's way to say that only their brightness
+        # can change.
+        return mode if mode in self.supported_color_modes else ColorMode.BRIGHTNESS
 
     @property
     def rgb_color(self) -> tuple[int, int, int] | None:
@@ -78,19 +102,32 @@ class LampLight(LampEntity, LightEntity):
         return self.light.state.rgb if self.light.state else None
 
     @property
-    def effect_list(self) -> list[str]:
+    def color_temp_kelvin(self) -> int | None:
+        """Return the color temperature of white."""
+        return self.light.state.color_temp if self.light.state else None
+
+    @property
+    def _effects(self) -> dict[int, str]:
+        return self.coordinator.effects.get(self.light.id, {})
+
+    @property
+    def effect_list(self) -> list[str] | None:
         """Return the effects, and the entry that stops them."""
-        return [EFFECT_OFF, *self.coordinator.effects.values()]
+        if "effect" not in self.light.modes:
+            return None
+        # A light with nothing but effects cannot stop them.
+        stop = [EFFECT_OFF] if self.light.modes - {"effect"} else []
+        return [*stop, *self._effects.values()]
 
     @property
     def effect(self) -> str | None:
         """Return the running effect."""
-        if self.light.state is None:
+        if self.light.state is None or "effect" not in self.light.modes:
             return None
         effect = self.light.state.effect
         if effect is None:
             return EFFECT_OFF
-        return self.coordinator.effects.get(effect, str(effect))
+        return self._effects.get(effect, str(effect))
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on or change the lamp, always with a single request."""
@@ -98,7 +135,7 @@ class LampLight(LampEntity, LightEntity):
         brightness = kwargs.get(ATTR_BRIGHTNESS)
         effect = kwargs.get(ATTR_EFFECT)
 
-        # The bridge accepts only one of effect, white and rgb. Scenes send
+        # The bridge accepts only one of effect, white, color_temp and rgb. Scenes send
         # "effect: off" next to a color, in which case the color is what counts.
         if effect is not None and effect != EFFECT_OFF:
             request["effect"] = self._effect_id(effect)
@@ -108,12 +145,17 @@ class LampLight(LampEntity, LightEntity):
             brightness = kwargs[ATTR_WHITE]
         elif ATTR_RGB_COLOR in kwargs:
             request["rgb"] = list(kwargs[ATTR_RGB_COLOR])
+        elif ATTR_COLOR_TEMP_KELVIN in kwargs:
+            request["color_temp"] = kwargs[ATTR_COLOR_TEMP_KELVIN]
         elif (
             effect == EFFECT_OFF
             and (state := self.light.state)
             and state.mode == "effect"
         ):
-            request["rgb"] = list(state.rgb)
+            if "rgb" in self.light.modes:
+                request["rgb"] = list(state.rgb)
+            elif self.light.modes - {"effect"}:
+                request["white"] = True
 
         if brightness is not None:
             request["brightness"] = brightness
@@ -126,7 +168,7 @@ class LampLight(LampEntity, LightEntity):
     async def _async_set_state(
         self, request: dict[str, Any], kwargs: dict[str, Any]
     ) -> None:
-        if ATTR_TRANSITION in kwargs:
+        if ATTR_TRANSITION in kwargs and self.light.fades:
             request["transition"] = min(kwargs[ATTR_TRANSITION], MAX_TRANSITION)
         self.coordinator.async_set_light(
             await async_send(
@@ -135,7 +177,7 @@ class LampLight(LampEntity, LightEntity):
         )
 
     def _effect_id(self, name: str) -> int:
-        for effect_id, effect_name in self.coordinator.effects.items():
+        for effect_id, effect_name in self._effects.items():
             if effect_name == name:
                 return effect_id
         raise ServiceValidationError(

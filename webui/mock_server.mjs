@@ -1,5 +1,5 @@
 // Dependency-free mock of the bridge API in docs/API.md, for developing and testing index.html.
-//   node mock_server.mjs [--port 8080] [--mode ap|sta] [--empty] [--hostile] [--no-ws]
+//   node mock_server.mjs [--port 8080] [--mode ap|sta] [--empty] [--hostile] [--no-ws] [--models]
 // It listens on 127.0.0.1 only. See README.md for the failure switches.
 import http from 'node:http';
 import { createHash } from 'node:crypto';
@@ -20,12 +20,13 @@ const isInt = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 function light(address, name, state, extra = {}) {
   return {
     id: idOf(address), address, name, model: 'Ctrl_Mini_RGBW', product_id: 39, firmware: '14.01', ble_version: 5,
+    tested: true, modes: ['rgb', 'white', 'effect'], fades: true,
     connected: true, rssi: -48,
     state: { on: true, mode: 'rgb', brightness: 255, rgb: [255, 80, 0], effect: null, effect_speed: 50, ...state }, ...extra,
   };
 }
 
-export async function startMock({ port = 0, mode = 'sta', empty = false, hostile = false, ws = true, speed = 1 } = {}) {
+export async function startMock({ port = 0, mode = 'sta', empty = false, hostile = false, ws = true, speed = 1, models = false } = {}) {
   const started = Date.now();
   // Switches that tests and developers can change through POST /__mock.
   const cfg = { ws, latency: 0, fail: null, dead: false };
@@ -42,14 +43,20 @@ export async function startMock({ port = 0, mode = 'sta', empty = false, hostile
     light('08:B6:1F:0A:1B:2D', 'Living room wall', { mode: 'white', brightness: 140 }, { rssi: -71 }),
     light('08:B6:1F:0A:1B:2E', 'Bedroom', { on: false, rgb: [255, 25, 100] }, { connected: false, rssi: 0 }),
   ];
+  if (models) { // other kinds of light
+    lights = [
+      light('08:B6:1F:0A:1B:35', 'Bulb', { mode: 'color_temp', color_temp: 2700 }, { model: 'Ctrl_RGBCW_Both', product_id: 53, tested: false, modes: ['rgb', 'color_temp', 'effect'], fades: false }),
+      light('08:B6:1F:0A:1B:41', 'Dimmer', { mode: 'brightness', rgb: [255, 0, 0] }, { model: 'Ctrl_Dim', product_id: 65, tested: false, modes: [], fades: false }),
+    ];
+  }
   if (hostile && lights.length) lights[0].name = HOSTILE;
   const nearby = [
     { address: '08:B6:1F:0A:1B:2C', name: 'LEDnetWF02002728ABCD', rssi: -48, product_id: 39 },
     { address: '08:B6:1F:44:55:66', name: 'LEDnetWF020027445566', rssi: -57, product_id: 39 },
-    { address: '08:B6:1F:77:88:99', name: hostile ? HOSTILE : 'LEDnetWF020027778899', rssi: -74, product_id: 39 },
-    { address: 'E4:98:BB:01:02:03', name: 'LEDnetWF0200A3010203', rssi: -66, product_id: 163, model: 'Unknown (0xA3)', supported: false },
+    { address: '08:B6:1F:77:88:99', name: hostile ? HOSTILE : 'LEDnetWF020027778899', rssi: -74, product_id: 53, model: 'Ctrl_RGBCW_Both', tested: false },
+    { address: 'E4:98:BB:01:02:03', name: 'LEDnetWF020097010203', rssi: -66, product_id: 151, model: '', supported: false },
     { address: 'C0:11:22:33:44:55', name: '', rssi: -88, product_id: null, model: '', ble_version: null, supported: false },
-  ].map((d) => ({ model: 'Ctrl_Mini_RGBW', ble_version: 5, supported: true, ...d, id: idOf(d.address) }));
+  ].map((d) => ({ model: 'Ctrl_Mini_RGBW', ble_version: 5, supported: true, tested: d.supported !== false, ...d, id: idOf(d.address) }));
   const networks = [
     { ssid: 'Home', rssi: -52, secure: true }, { ssid: 'Slow network', rssi: -80, secure: true },
     { ssid: 'Cafe guest', rssi: -67, secure: false },
@@ -87,24 +94,28 @@ export async function startMock({ port = 0, mode = 'sta', empty = false, hostile
   }
 
   function setState(l, b) {
-    const known = ['on', 'brightness', 'rgb', 'white', 'effect', 'effect_speed', 'transition'].filter((k) => k in b);
+    const known = ['on', 'brightness', 'rgb', 'white', 'effect', 'effect_speed', 'color_temp', 'transition'].filter((k) => k in b);
     if (!known.length) throw err(400, 'bad_request', 'No known field');
     const bad = (k) => { throw err(400, 'bad_request', `Invalid ${k}`); };
     if ('on' in b && typeof b.on !== 'boolean') bad('on');
     if ('brightness' in b && !isInt(b.brightness, 1, 255)) bad('brightness');
     if ('rgb' in b && !(Array.isArray(b.rgb) && b.rgb.length === 3 && b.rgb.every((v) => isInt(v, 0, 255)))) bad('rgb');
     if ('white' in b && b.white !== true) bad('white');
+    if ('color_temp' in b && !isInt(b.color_temp, 2700, 6500)) bad('color_temp');
     if ('effect' in b && !isInt(b.effect, 37, 56)) bad('effect');
     if ('effect_speed' in b && !isInt(b.effect_speed, 0, 100)) bad('effect_speed');
     if ('transition' in b && !(typeof b.transition === 'number' && b.transition >= 0 && b.transition <= 600)) bad('transition');
-    if (['rgb', 'white', 'effect'].filter((k) => k in b).length > 1) throw err(400, 'bad_request', 'rgb, white and effect exclude each other');
+    if (['rgb', 'white', 'color_temp', 'effect'].filter((k) => k in b).length > 1) throw err(400, 'bad_request', 'The modes exclude each other');
+    for (const k of ['rgb', 'color_temp', 'effect']) if (k in b && !l.modes.includes(k)) throw err(400, 'bad_request', `This light has no ${k}`);
+    if (b.white && !l.modes.includes('white') && !l.modes.includes('color_temp')) throw err(400, 'bad_request', 'This light has no white');
     if (!l.connected) throw err(503, 'offline', 'The light is not connected');
     const s = l.state;
     s.on = b.on !== false;
     if ('brightness' in b) s.brightness = b.brightness;
     if ('effect_speed' in b) s.effect_speed = b.effect_speed;
     if (b.rgb) { const m = Math.max(...b.rgb); Object.assign(s, { mode: 'rgb', effect: null, rgb: m ? b.rgb.map((v) => Math.round(v * 255 / m)) : s.rgb }); }
-    if (b.white) Object.assign(s, { mode: 'white', effect: null });
+    if (b.white) Object.assign(s, { mode: l.modes.includes('color_temp') ? 'color_temp' : 'white', effect: null });
+    if ('color_temp' in b) Object.assign(s, { mode: 'color_temp', effect: null, color_temp: b.color_temp });
     if ('effect' in b) Object.assign(s, { mode: 'effect', effect: b.effect });
     lightsChanged();
   }
@@ -116,10 +127,11 @@ export async function startMock({ port = 0, mode = 'sta', empty = false, hostile
 
   async function api(method, path, b) {
     const route = `${method} ${path}`;
-    const m = path.match(/^\/lights\/([0-9a-f]{12})(\/state)?$/);
+    const m = path.match(/^\/lights\/([0-9a-f]{12})(\/state|\/effects)?$/);
     if (m) {
       const l = findLight(m[1]);
-      if (route.startsWith('POST') && m[2]) { setState(l, b); return [202, l]; }
+      if (method === 'GET' && m[2] === '/effects') return [200, { effects: l.modes.includes('effect') ? EFFECTS : [] }];
+      if (method === 'POST' && m[2] === '/state') { setState(l, b); return [202, l]; }
       if (m[2]) throw err(404, 'not_found', 'No such route');
       if (method === 'GET') return [200, l];
       if (method === 'PATCH') { l.name = validName(b.name); lightsChanged(); return [200, l]; }
@@ -264,6 +276,6 @@ export async function startMock({ port = 0, mode = 'sta', empty = false, hostile
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? d : process.argv[i + 1]; };
   const has = (n) => process.argv.includes(`--${n}`);
-  const mock = await startMock({ port: Number(arg('port', 8080)), mode: arg('mode', 'sta'), empty: has('empty'), hostile: has('hostile'), ws: !has('no-ws') });
+  const mock = await startMock({ port: Number(arg('port', 8080)), mode: arg('mode', 'sta'), empty: has('empty'), hostile: has('hostile'), ws: !has('no-ws'), models: has('models') });
   console.log(`Mock bridge at ${mock.url}`);
 }

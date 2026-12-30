@@ -22,7 +22,8 @@ bool ble_light(const char *id, light_view_t *out);
 esp_err_t ble_light_add(const char *id, const char *name, light_view_t *out);
 esp_err_t ble_light_rename(const char *id, const char *name, light_view_t *out);
 esp_err_t ble_light_remove(const char *id);
-/* ESP_ERR_INVALID_STATE when offline, ESP_ERR_NOT_FINISHED while it is being identified. */
+/* ESP_ERR_INVALID_STATE when offline, ESP_ERR_NOT_FINISHED while it is being identified, ESP_ERR_INVALID_ARG when
+ * the light cannot do this (light_req_check on out->dev says why). */
 esp_err_t ble_light_request(const char *id, const light_req_t *req, light_view_t *out);
 /* ESP_ERR_NOT_FINISHED when another identify is running. */
 esp_err_t ble_identify(const char *id);

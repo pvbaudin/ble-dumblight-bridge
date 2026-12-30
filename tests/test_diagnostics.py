@@ -38,4 +38,4 @@ async def test_diagnostics(
     assert result["info"]["wifi"]["rssi"] == -52
     assert result["lights"][0]["model"] == "Ctrl_Mini_RGBW"
     assert result["lights"][0]["state"]["brightness"] == 200
-    assert result["effects"]["37"] == "Seven color cross fade"
+    assert result["effects"][0]["37"] == "Seven color cross fade"

@@ -112,9 +112,9 @@ static void test_adv_name_and_mfr_in_separate_packets(void)
     TEST_ASSERT_TRUE(lw_adv_parse(b, adv_mfr(b, 5, 0x27), &a));
     TEST_ASSERT_TRUE(lw_adv_parse(b, adv_name(b, "LEDnetWF02002728ABCD"), &a));
     TEST_ASSERT_EQUAL_STRING("LEDnetWF02002728ABCD", a.name);
-    TEST_ASSERT_EQUAL_HEX16(0x27, a.product_id);
-    TEST_ASSERT_EQUAL(5, a.ble_version);
-    TEST_ASSERT_TRUE(lw_supported(a.product_id, a.ble_version));
+    TEST_ASSERT_EQUAL_HEX16(0x27, a.dev.product_id);
+    TEST_ASSERT_EQUAL(5, a.dev.ble_version);
+    TEST_ASSERT_TRUE(lw_supported(&a.dev));
 }
 
 static void test_adv_product_from_name_only(void)
@@ -123,11 +123,11 @@ static void test_adv_product_from_name_only(void)
     lw_adv_t a;
     lw_adv_init(&a);
     TEST_ASSERT_TRUE(lw_adv_parse(b, adv_name(b, "LEDnetWF02001D0CDA81"), &a));
-    TEST_ASSERT_EQUAL_HEX16(0x1D, a.product_id);
-    TEST_ASSERT_FALSE(lw_supported(a.product_id, a.ble_version));
+    TEST_ASSERT_EQUAL_HEX16(0x1D, a.dev.product_id);
+    TEST_ASSERT_TRUE(lw_supported(&a.dev) && !lw_tested(&a.dev));
     lw_adv_init(&a);
     TEST_ASSERT_TRUE(lw_adv_parse(b, adv_name(b, "LEDnetWF0200ZZ0CDA81"), &a));
-    TEST_ASSERT_EQUAL_HEX16(LW_PRODUCT_UNKNOWN, a.product_id);
+    TEST_ASSERT_EQUAL_HEX16(LW_PRODUCT_UNKNOWN, a.dev.product_id);
 }
 
 static void test_adv_rejects_others_and_survives_garbage(void)
@@ -155,6 +155,7 @@ static void test_adv_rejects_others_and_survives_garbage(void)
         lw_adv_parse(f, n, &a);
         lw_state_t s;
         lw_parse_notification(f, n, &s);
+        for (int k = 0; k < 4; k++) lw_read(&(lw_dev_t){.product_id = 170, .flags = k}, f, n, &s);
     }
 }
 
@@ -234,7 +235,7 @@ static void test_captured_reports(void)
     s = captured("81272361160FFF0000000100F041");
     TEST_ASSERT_TRUE(s.on && s.mode == LW_MODE_RGB && s.r == 255 && s.g == 0 && s.b == 0);
     s = captured("812723281601000033000100F02E");
-    TEST_ASSERT_TRUE(s.mode == LW_MODE_EFFECT && s.effect == 40 && lw_speed_from_raw(s.speed_raw) == 100);
+    TEST_ASSERT_TRUE(s.mode == LW_MODE_EFFECT && s.effect == 40 && s.speed_pct == 100);
 }
 
 static void test_effect_names(void)

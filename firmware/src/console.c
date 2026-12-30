@@ -25,7 +25,7 @@ static void show_light(const light_view_t *v)
 {
     printf("%s '%s' product=0x%02x fw=%02X.%02X ble=%d connected=%d rssi=%d known=%d on=%d mode=%d bri=%d "
            "rgb=%d,%d,%d effect=%d speed=%d\n",
-           v->id, v->name, v->product_id, v->fw_version, v->led_version, v->ble_version, v->connected, v->rssi,
+           v->id, v->name, v->dev.product_id, v->dev.fw_version, v->dev.led_version, v->dev.ble_version, v->connected, v->rssi,
            v->state.known, v->state.on, v->state.mode, v->state.brightness, v->state.r, v->state.g, v->state.b,
            v->state.effect, v->state.effect_speed);
 }
@@ -106,8 +106,8 @@ static void run(char *line)
         int k = ble_found(f);
         for (int i = 0; i < k; i++)
             printf("%s '%s' rssi=%d product=0x%02x ble=%d fw=%02X.%02X type=%d supported=%d added=%d\n", f[i].id,
-                   f[i].adv.name, f[i].rssi, f[i].adv.product_id, f[i].adv.ble_version, f[i].adv.fw_version,
-                   f[i].adv.led_version, f[i].addr_type, lw_supported(f[i].adv.product_id, f[i].adv.ble_version),
+                   f[i].adv.name, f[i].rssi, f[i].adv.dev.product_id, f[i].adv.dev.ble_version, f[i].adv.dev.fw_version,
+                   f[i].adv.dev.led_version, f[i].addr_type, lw_supported(&f[i].adv.dev),
                    f[i].added);
         printf("%d found, scanning=%d\n", k, ble_scanning());
     } else if (!strcmp(c, "lights")) {

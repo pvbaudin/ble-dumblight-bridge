@@ -49,6 +49,7 @@ Non-2xx responses have `{"error": "<code>", "message": "<human readable>"}`.
 {
   "id": "08b61f0a1b2c", "address": "08:B6:1F:0A:1B:2C", "name": "Desk sunset",
   "model": "Ctrl_Mini_RGBW", "product_id": 39, "firmware": "14.01", "ble_version": 5,
+  "tested": true, "modes": ["rgb", "white", "effect"], "fades": true,
   "connected": true, "rssi": -48,
   "state": {
     "on": true, "mode": "rgb", "brightness": 255, "rgb": [255, 80, 0],
@@ -58,11 +59,15 @@ Non-2xx responses have `{"error": "<code>", "message": "<human readable>"}`.
 ```
 
 - `id` is the BLE address, lower case, no separators. It is the stable identity.
-- `state.mode`: `rgb`, `white` or `effect`. `rgb` is always the full-brightness colour (max channel = 255);
-  it keeps the last colour while in `white`/`effect`.
+- `tested` is false for models that nobody has tried with this firmware.
+- `modes`: what the light can do besides power and brightness, any of `rgb`, `white` (one kind), `color_temp` (warm to cool
+  white) and `effect`. Empty for a plain dimmer. `fades`: whether it honours `transition`.
+- `state.mode`: one of these, or `brightness` for a light without any colour or white. `rgb` is always the full-brightness colour (max channel = 255);
+  it keeps the last colour in other modes.
+- `state.color_temp`, in kelvin, is present only for lights with that mode, and keeps its last value in other modes.
 - `brightness` 1-255. It keeps its last value while the light is off. It is perceived brightness: the bridge sends the
   lamp its square, so 128 looks about half as bright as 255.
-- `effect` is an effect id (integer 37-56) in `effect` mode, else `null`. `effect_speed` 0-100 (100 = fastest).
+- `effect` is an effect id, from the light's own list, in `effect` mode, else `null`. `effect_speed` 0-100 (100 = fastest).
 - `rssi` is the last measured value; `0` when there is none.
 - `state` is `null` until the first report has been received from the light. `firmware` and `model` may be `""`.
 
@@ -72,7 +77,7 @@ Non-2xx responses have `{"error": "<code>", "message": "<human readable>"}`.
 {
   "address": "08:B6:1F:0A:1B:2C", "id": "08b61f0a1b2c", "name": "LEDnetWF02002728ABCD",
   "rssi": -48, "product_id": 39, "model": "Ctrl_Mini_RGBW", "ble_version": 5,
-  "supported": true, "added": false
+  "supported": true, "tested": true, "added": false
 }
 ```
 
@@ -84,10 +89,11 @@ Non-2xx responses have `{"error": "<code>", "message": "<human readable>"}`.
 |---|---|---|
 | `GET /info` | | Info |
 | `PATCH /info` | `{"name": "..."}` (1-32 bytes UTF-8) | Info |
-| `GET /effects` | | `{"effects": [{"id": 37, "name": "Seven color cross fade"}, ...]}` |
+| `GET /effects` | | the effects of product 39; kept for clients made for firmware 0.1 |
 | `GET /lights` | | `{"lights": [Light, ...]}` |
 | `POST /lights` | `{"address": "...", "name": "..."}` (`name` optional) | `201` Light |
 | `GET /lights/{id}` | | Light |
+| `GET /lights/{id}/effects` | | `{"effects": [{"id": 37, "name": "Seven color cross fade"}, ...]}`, up to 300 |
 | `PATCH /lights/{id}` | `{"name": "..."}` | Light |
 | `DELETE /lights/{id}` | | `204` |
 | `POST /lights/{id}/state` | StateRequest | `202` Light (optimistic state) |
@@ -111,12 +117,14 @@ All fields optional; at least one is required. Unknown fields are ignored.
 | `on` | bool | power. Any other field implies `on: true` unless `on` is `false` |
 | `brightness` | 1-255 | |
 | `rgb` | `[r, g, b]` 0-255 | switches to `rgb` mode. Only hue and saturation count: it is scaled to full brightness, and `[0,0,0]` keeps the last colour |
-| `white` | `true` | switches to the white channel |
-| `effect` | integer 37-56 | switches to `effect` mode |
+| `white` | `true` | switches to white, at the last colour temperature if the light has one |
+| `color_temp` | kelvin | switches to white of this temperature; limited to 2700-6500 |
+| `effect` | id from the light's list | switches to `effect` mode |
 | `effect_speed` | 0-100 | applies to the running or requested effect; otherwise remembered for the next one, also together with `on: false` |
-| `transition` | number, seconds, 0-600 | native fade; when absent the bridge uses 0.5 s for power and 1 s for brightness, colour and white; `0` changes at once |
+| `transition` | number, seconds, 0-600 | native fade, ignored by lights without `fades`; when absent the bridge uses 0.5 s for power and 1 s for brightness, colour and white; `0` changes at once |
 
-`rgb`, `white` and `effect` are mutually exclusive (`400` when combined). `transition` is ignored for effects.
+`rgb`, `white`, `color_temp` and `effect` are mutually exclusive (`400` when combined), and one that the light does not
+have is refused with `400`. `transition` is ignored for effects.
 
 ### Identify (test signal)
 
