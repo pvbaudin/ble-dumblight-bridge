@@ -13,6 +13,8 @@
 #include "esp_ota_ops.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "hue.h"
+#include "hue_ssdp.h"
 #include "lwip/sockets.h"
 #include "mdns_service.h"
 #include "net_util.h"
@@ -115,6 +117,7 @@ static cJSON *info_json(void)
     cJSON_AddNumberToObject(o, "api", 1);
     cJSON_AddStringToObject(o, "hostname", g_device.hostname);
     cJSON_AddNumberToObject(o, "max_lights", MAX_LIGHTS);
+    cJSON_AddBoolToObject(o, "hue_emulation", g_device.hue);
     cJSON_AddNumberToObject(o, "uptime", (double)(esp_timer_get_time() / 1000000));
     cJSON_AddNumberToObject(o, "free_heap", esp_get_free_heap_size());
     cJSON_AddNumberToObject(o, "min_free_heap", esp_get_minimum_free_heap_size());
@@ -400,10 +403,24 @@ static esp_err_t route(httpd_req_t *req, const char *path, const cJSON *body)
     if (IS(HTTP_GET, "/info")) return reply(req, 200, info_json());
     if (IS(HTTP_PATCH, "/info")) {
         char name[NAME_LEN];
-        const char *e = api_parse_name(body, "name", name);
-        if (e) return fail(req, 400, "bad_request", e);
-        device_set_name(name);
-        mdns_service_update();
+        const cJSON *hue = cJSON_GetObjectItemCaseSensitive(body, "hue_emulation");
+        const bool has_name = cJSON_HasObjectItem(body, "name");
+        if (hue && !cJSON_IsBool(hue)) return fail(req, 400, "bad_request", "hue_emulation must be true or false");
+        if (has_name || !hue) {
+            const char *e = api_parse_name(body, "name", name);
+            if (e) return fail(req, 400, "bad_request", e);
+        }
+        if (has_name) {
+            device_set_name(name);
+            mdns_service_update();
+        }
+        if (hue) {
+            device_set_hue(cJSON_IsTrue(hue));
+            if (hue_ssdp_update() != ESP_OK) {
+                device_set_hue(false);
+                return fail(req, 500, "internal", "Out of memory.");
+            }
+        }
         http_push_info();
         return reply(req, 200, info_json());
     }
@@ -484,6 +501,92 @@ static esp_err_t route(httpd_req_t *req, const char *path, const cJSON *body)
     return fail(req, 404, "not_found", "No such endpoint.");
 }
 
+/* Reads and parses a request body. On failure the answer has been sent, or the connection is to be closed. */
+static bool read_body(httpd_req_t *req, cJSON **body, esp_err_t *result)
+{
+    *body = NULL;
+    *result = ESP_OK;
+    if (req->content_len > MAX_BODY) {
+        *result = fail(req, 413, "bad_request", "The request is too large.");
+        return false;
+    }
+    char buf[MAX_BODY + 1];
+    if (recv_exact(req, buf, req->content_len) != ESP_OK) {
+        *result = ESP_FAIL;
+        return false;
+    }
+    buf[req->content_len] = '\0';
+    if (req->content_len && !(*body = cJSON_Parse(buf))) {
+        *result = fail(req, 400, "bad_request", "Malformed JSON.");
+        return false;
+    }
+    return true;
+}
+
+/* ------------------------------------------------------------------ Hue emulation */
+
+static hue_memo_t s_memo[MAX_LIGHTS]; /* only used from the server task */
+
+static cJSON *hue_set(uint32_t number, const light_view_t *v, const cJSON *body)
+{
+    char address[40];
+    snprintf(address, sizeof(address), "/lights/%u/state", (unsigned)number);
+    light_req_t r;
+    const char *e = hue_parse_state(body, &v->dev, &r);
+    if (e) return hue_error(7, address, e);
+    if (light_req_empty(&r)) return hue_error(6, address, "parameter not available");
+    light_view_t after;
+    esp_err_t err = ble_light_request(v->id, &r, &after);
+    if (err != ESP_OK) return hue_error(201, address, "the light is not reachable");
+    hue_remember(s_memo, number, body, &r);
+    return hue_success(number, body);
+}
+
+/* An Echo sends its commands without a JSON content type, so that is not asked for here. They are PUTs, which a web
+ * page elsewhere cannot send without a CORS preflight; the one POST changes nothing. */
+static esp_err_t hue_api(httpd_req_t *req, hue_route_t what, uint32_t number)
+{
+    light_view_t v[MAX_LIGHTS];
+    int n = ble_lights(v);
+    const light_view_t *one = hue_find(v, n, number);
+    if ((what == HUE_LIGHT || what == HUE_SET) && !one)
+        return reply(req, 200, hue_error(3, "/lights", "resource not available"));
+    if (what == HUE_SET) {
+        cJSON *body;
+        esp_err_t err;
+        if (!read_body(req, &body, &err)) return err;
+        cJSON *answer = hue_set(number, one, body);
+        cJSON_Delete(body);
+        return reply(req, 200, answer);
+    }
+    wifi_status_t w;
+    wifi_status(&w);
+    switch (what) {
+    case HUE_PAIR: return reply(req, 200, hue_paired());
+    case HUE_LIGHTS: return reply(req, 200, hue_lights(v, n, s_memo));
+    case HUE_LIGHT: return reply(req, 200, hue_light(one, s_memo));
+    case HUE_CONFIG: return reply(req, 200, hue_config(g_device.id, w.ip));
+    case HUE_GROUPS: return reply(req, 200, cJSON_CreateObject());
+    case HUE_ALL: {
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddItemToObject(o, "lights", hue_lights(v, n, s_memo));
+        cJSON_AddItemToObject(o, "config", hue_config(g_device.id, w.ip));
+        return reply(req, 200, o);
+    }
+    default: return reply(req, 200, hue_error(1, "/", "unauthorized user"));
+    }
+}
+
+static esp_err_t hue_xml(httpd_req_t *req)
+{
+    char xml[1200];
+    wifi_status_t w;
+    wifi_status(&w);
+    size_t n = hue_description(g_device.id, w.ip, xml, sizeof(xml));
+    httpd_resp_set_type(req, "text/xml");
+    return httpd_resp_send(req, xml, n);
+}
+
 static esp_err_t api(httpd_req_t *req)
 {
     char path[64];
@@ -494,6 +597,15 @@ static esp_err_t api(httpd_req_t *req)
 
     if (!host_ok(req))
         return fail(req, 403, "forbidden", "Unknown Host header.");
+    if (g_device.hue) {
+        uint32_t number;
+        const hue_method_t m = req->method == HTTP_GET    ? HUE_M_GET
+                               : req->method == HTTP_POST ? HUE_M_POST
+                               : req->method == HTTP_PUT  ? HUE_M_PUT
+                                                          : HUE_M_OTHER;
+        const hue_route_t what = hue_route(m, path, &number);
+        if (what != HUE_NONE) return hue_api(req, what, number);
+    }
     if (req->method == HTTP_GET) return route(req, path, NULL);
 
     char type[64];
@@ -504,14 +616,10 @@ static esp_err_t api(httpd_req_t *req)
         return fail(req, 415, "content_type", is_ota ? "Send application/octet-stream." : "Send application/json.");
     if (is_ota) return ota(req);
 
-    if (req->content_len > MAX_BODY)
-        return fail(req, 413, "bad_request", "The request is too large.");
-    char buf[MAX_BODY + 1];
-    if (recv_exact(req, buf, req->content_len) != ESP_OK) return ESP_FAIL;
-    buf[req->content_len] = '\0';
-    cJSON *body = NULL;
-    if (req->content_len && !(body = cJSON_Parse(buf))) return fail(req, 400, "bad_request", "Malformed JSON.");
-    esp_err_t err = route(req, path, body);
+    cJSON *body;
+    esp_err_t err;
+    if (!read_body(req, &body, &err)) return err;
+    err = route(req, path, body);
     cJSON_Delete(body);
     return err;
 }
@@ -529,6 +637,7 @@ static esp_err_t page(httpd_req_t *req)
         }
     }
     size_t n = strcspn(req->uri, "?");
+    if (g_device.hue && host_ok(req) && n == 16 && strncmp(req->uri, "/description.xml", 16) == 0) return hue_xml(req);
     if (n != 1 && !(n == 11 && strncmp(req->uri, "/index.html", 11) == 0))
         return fail(req, 404, "not_found", "No such page.");
     httpd_resp_set_type(req, "text/html; charset=utf-8");
@@ -554,7 +663,7 @@ esp_err_t http_api_start(void)
     httpd_config_t c = HTTPD_DEFAULT_CONFIG();
     c.stack_size = 8192;
     c.max_open_sockets = MAX_SOCKETS;
-    c.max_uri_handlers = 8;
+    c.max_uri_handlers = 10;
     c.lru_purge_enable = true;
     c.open_fn = on_open;
     c.uri_match_fn = httpd_uri_match_wildcard;
@@ -570,9 +679,13 @@ esp_err_t http_api_start(void)
                             .ws_pre_handshake_cb = ws_before,
                             .ws_post_handshake_cb = ws_after};
     ESP_ERROR_CHECK(httpd_register_uri_handler(s_server, &ws));
-    static const httpd_method_t methods[] = {HTTP_GET, HTTP_POST, HTTP_PATCH, HTTP_DELETE};
-    for (int i = 0; i < 4; i++) {
+    static const httpd_method_t methods[] = {HTTP_GET, HTTP_POST, HTTP_PATCH, HTTP_DELETE, HTTP_PUT};
+    for (int i = 0; i < 5; i++) {
         const httpd_uri_t u = {.uri = "/api/*", .method = methods[i], .handler = api};
+        ESP_ERROR_CHECK(httpd_register_uri_handler(s_server, &u));
+    }
+    for (int i = 0; i < 2; i++) { /* where Hue clients ask for a user name */
+        const httpd_uri_t u = {.uri = "/api", .method = methods[i], .handler = api};
         ESP_ERROR_CHECK(httpd_register_uri_handler(s_server, &u));
     }
     const httpd_uri_t root = {.uri = "/*", .method = HTTP_GET, .handler = page};

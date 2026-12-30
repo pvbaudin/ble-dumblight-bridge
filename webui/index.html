@@ -152,6 +152,8 @@ progress{width:100%;height:10px;accent-color:var(--ember);display:block;margin:0
 <h1 tabindex="-1">Device</h1>
 <form id="nameForm" class="panel" novalidate><div class="field"><label for="name">Bridge name</label><input id="name" autocomplete="off"></div><button>Save name</button></form>
 <div class="panel"><dl id="facts"></dl></div>
+<div class="panel"><h2>Alexa</h2><label class="check"><input type="checkbox" id="hue" aria-describedby="hueText">Let Alexa control these lights</label>
+<p id="hueText" class="soft small">After switching this on, say “Alexa, discover devices”. Each light appears under its own name, with on/off, brightness and colour. Leave it off if Home Assistant already shares these lights with Alexa, or they appear twice.</p></div>
 <form id="ota" class="panel" novalidate><h2>Update firmware</h2><p class="soft small">Choose the firmware .bin file for this bridge. If no file picker opens, use your normal browser instead of the sign-in page.</p>
 <div class="field"><label for="otaFile">Firmware file</label><input id="otaFile" type="file" accept=".bin,application/octet-stream" style="max-width:100%"></div>
 <progress id="otaBar" max="100" value="0" aria-label="Upload progress" hidden></progress><p id="otaText" role="status"></p><button id="otaGo">Upload and restart</button></form>
@@ -354,6 +356,7 @@ function onInfo(i){
 	const first=!info;info=i;
 	const name=clean(i.name);text('bridge',name);document.title=name;
 	if(document.activeElement!==$.name)$.name.value=i.name;
+	if(!$.hue.disabled)$.hue.checked=!!i.hue_emulation;
 	const f=[['Version',i.version],['Running for',duration(i.uptime)],['Free memory',Math.round(i.free_heap/1024)+' KB, lowest '+Math.round(i.min_free_heap/1024)+' KB'],['Last start',i.reset_reason],['Lights',(lights?lights.length:0)+' of '+i.max_lights],['Local name',i.hostname+'.local'],['Bridge ID',i.id]];
 	const dl=$.facts;if(!dl.children.length)f.forEach(([k])=>dl.append(el('dt',{},k),el('dd')));
 	f.forEach(([,v],n)=>text(dl.children[n*2+1],v));
@@ -613,6 +616,11 @@ function joined(ssid,ip){
 $.nameForm.onsubmit=async e=>{
 	e.preventDefault();const n=$.name.value.trim(),bad=nameError(n);if(bad)return say(bad);
 	try{const i=await api('PATCH','/info',{name:n});$.name.value=n;onInfo(i);say('Name saved.')}catch(x){fail(x)}
+};
+$.hue.onchange=async()=>{
+	const b=$.hue,on=b.checked;b.disabled=true;
+	try{const i=await api('PATCH','/info',{hue_emulation:on});b.disabled=false;onInfo(i);say(on?'Alexa can now find these lights.':'Alexa can no longer control these lights.')}
+	catch(x){b.disabled=false;b.checked=!on;fail(x)}
 };
 function restarting(node,m){text(node,m);restart=node;tries=0}
 $.reboot.onclick=()=>ask($.reboot.parentNode,'Restart the bridge? Lights stay as they are.','Restart bridge',async()=>{

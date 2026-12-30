@@ -33,14 +33,14 @@ Non-2xx responses have `{"error": "<code>", "message": "<human readable>"}`.
 
 ```json
 {
-  "id": "a0a3b3a1b2c3", "name": "BLE Dumblight Bridge", "version": "0.1.0", "api": 1,
-  "hostname": "ble-dumblight-bridge-a1b2c3", "max_lights": 4,
+  "id": "a0a3b3a1b2c3", "name": "BLE Dumblight Bridge", "version": "0.2.0", "api": 1,
+  "hostname": "ble-dumblight-bridge-a1b2c3", "max_lights": 4, "hue_emulation": false,
   "uptime": 1234, "free_heap": 120000, "min_free_heap": 90000, "reset_reason": "poweron",
   "wifi": {"mode": "sta", "connected": true, "ssid": "Home", "ip": "192.168.1.50", "rssi": -52}
 }
 ```
 
-`wifi.mode` is `ap` (setup portal only), `apsta` (portal up while also trying/holding a network) or `sta`.
+`hue_emulation` is missing before firmware 0.2. `wifi.mode` is `ap` (setup portal only), `apsta` (portal up while also trying/holding a network) or `sta`.
 `ssid` is `""`, `ip` is `""` and `rssi` is `0` when not connected to a network.
 
 ### Light
@@ -88,7 +88,7 @@ Non-2xx responses have `{"error": "<code>", "message": "<human readable>"}`.
 | Method and path | Body | Returns |
 |---|---|---|
 | `GET /info` | | Info |
-| `PATCH /info` | `{"name": "..."}` (1-32 bytes UTF-8) | Info |
+| `PATCH /info` | `{"name": "...", "hue_emulation": true}`, at least one (`name`: 1-32 bytes UTF-8) | Info |
 | `GET /effects` | | the effects of product 39; kept for clients made for firmware 0.1 |
 | `GET /lights` | | `{"lights": [Light, ...]}` |
 | `POST /lights` | `{"address": "...", "name": "..."}` (`name` optional) | `201` Light |
@@ -140,6 +140,23 @@ With no stored network the bridge runs an open access point `BLE-Dumblight-Bridg
 only after a successful connection. The portal closes 60 s after success. If a stored network stays
 unreachable for 3 minutes the portal comes back while retries continue. Holding the BOOT button for 3-9 seconds
 opens the portal for 10 minutes next to the current connection, so the bridge can be moved to another network.
+
+## Hue emulation
+
+For Alexa. Off by default; `PATCH /info` switches it, and the choice is kept. While it is on, the bridge also answers
+like a Philips Hue bridge (API version 1), modelled on Home Assistant's `emulated_hue`. While it is off, all of this is `404`.
+
+- **Discovery:** SSDP on UDP 1900 (`M-SEARCH` for `ssdp:all`, `upnp:rootdevice` or `...:device:basic:1`), which points to
+  `GET /description.xml`.
+- **Routes**, next to the ones above: `POST /api` (always hands out the user `dumblight`), `GET /api/{user}/lights`,
+  `GET /api/{user}/lights/{n}`, `PUT /api/{user}/lights/{n}/state`, `GET /api/{user}/config`, `GET /api/{user}/groups`
+  (empty), `GET /api/dumblight`. Any `{user}` is accepted: there is no login here either.
+- `{n}` comes from the light's address, so it does not change when other lights are added or removed.
+- **State:** `on`, `bri`, `hue`, `sat`, `ct`, `transitiontime`. What the light cannot do is ignored; if nothing is left the
+  answer is error 6. `sat: 0` uses the light's own white. `xy`, effects, groups and scenes are not supported.
+- Errors come the Hue way: HTTP 200 with `[{"error": {...}}]`; 201 means the light is not reachable.
+- `PUT` needs no `Content-Type`, because an Echo does not send a JSON one. A web page elsewhere still cannot use it: a
+  cross-site `PUT` always needs a CORS preflight, which is never granted. The `Host` check applies as usual.
 
 ## WebSocket `/api/ws`
 

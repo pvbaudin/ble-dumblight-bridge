@@ -36,3 +36,12 @@ test('WebSocket handshake, origin check and first messages', () => withMock({}, 
   assert.deepEqual([...got].sort(), ['info', 'lights']);
   ws.close();
 }));
+
+test('Hue emulation setting', () => withMock({}, async (m) => {
+  assert.equal((await call(m, 'GET', '/info'))[1].hue_emulation, false);
+  const [code, i] = await call(m, 'PATCH', '/info', '{"hue_emulation":true}');
+  assert.equal(code, 200); assert.equal(i.hue_emulation, true); assert.equal(i.name, 'BLE Dumblight Bridge');
+  assert.equal((await call(m, 'PATCH', '/info', '{"name":"A"}'))[1].hue_emulation, true);
+  assert.equal((await call(m, 'PATCH', '/info', '{"hue_emulation":1}'))[0], 400);
+  assert.equal((await call(m, 'PATCH', '/info', '{}'))[0], 400);
+}));

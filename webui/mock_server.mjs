@@ -35,7 +35,7 @@ export async function startMock({ port = 0, mode = 'sta', empty = false, hostile
   const timers = new Set();
   const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms / speed); timers.add(t); };
 
-  let name = 'BLE Dumblight Bridge', bootedAt = started, scanning = false, found = [], identifying = false, lastError = '';
+  let name = 'BLE Dumblight Bridge', bootedAt = started, scanning = false, found = [], identifying = false, lastError = '', hue = false;
   let wifi = mode === 'ap' ? { mode: 'ap', connected: false, ssid: '', ip: '', rssi: 0 }
     : { mode: 'sta', connected: true, ssid: 'Home', ip: '192.168.1.50', rssi: -52 };
   let lights = empty ? [] : [
@@ -64,7 +64,7 @@ export async function startMock({ port = 0, mode = 'sta', empty = false, hostile
   ];
 
   const info = () => ({
-    id: 'a0a3b3a1b2c3', name, version: '0.1.0', api: 1, hostname: 'ble-dumblight-bridge-a1b2c3', max_lights: 4,
+    id: 'a0a3b3a1b2c3', name, version: '0.2.0', api: 1, hostname: 'ble-dumblight-bridge-a1b2c3', max_lights: 4, hue_emulation: hue,
     uptime: Math.floor((Date.now() - bootedAt) / 1000), free_heap: 121344, min_free_heap: 90112, reset_reason: 'poweron', wifi,
   });
   const discovered = () => found.map((d) => ({ ...d, added: lights.some((l) => l.id === d.id) })).sort((a, b) => b.rssi - a.rssi);
@@ -139,7 +139,10 @@ export async function startMock({ port = 0, mode = 'sta', empty = false, hostile
     }
     switch (route) {
       case 'GET /info': return [200, info()];
-      case 'PATCH /info': name = validName(b.name); emit('info', { info: info() }); return [200, info()];
+      case 'PATCH /info':
+        if ('hue_emulation' in b && typeof b.hue_emulation !== 'boolean') throw err(400, 'bad_request', 'Invalid hue_emulation');
+        if ('name' in b || !('hue_emulation' in b)) name = validName(b.name);
+        hue = b.hue_emulation ?? hue; emit('info', { info: info() }); return [200, info()];
       case 'GET /effects': return [200, { effects: EFFECTS }];
       case 'GET /lights': return [200, { lights }];
       case 'POST /lights': {
@@ -198,7 +201,7 @@ export async function startMock({ port = 0, mode = 'sta', empty = false, hostile
       case 'POST /reboot': reboot(); return [202, { status: 'rebooting' }];
       case 'POST /factory_reset':
         if (b.confirm !== true) throw err(400, 'bad_request', 'confirm must be true');
-        lights = []; name = 'BLE Dumblight Bridge'; wifi = { mode: 'ap', connected: false, ssid: '', ip: '', rssi: 0 }; reboot();
+        lights = []; hue = false; name = 'BLE Dumblight Bridge'; wifi = { mode: 'ap', connected: false, ssid: '', ip: '', rssi: 0 }; reboot();
         return [202, { status: 'rebooting' }];
     }
     throw err(404, 'not_found', 'No such route');

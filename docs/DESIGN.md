@@ -14,7 +14,7 @@ retries next to the lamp instead of across the network. The proxy remains a good
 - **PlatformIO + ESP-IDF 6.1, C, FreeRTOS.** ESP-IDF is the vendor's framework and requires FreeRTOS: the Wi-Fi and
   Bluetooth stacks run on it, so bare metal is not an option for this job. PlatformIO pins the toolchain and runs host tests.
 - **NimBLE, not Bluedroid.** We only need a BLE central; NimBLE uses much less flash and RAM.
-- **Logic in plain C libraries** (`firmware/lib`): protocol, light model, JSON codec, DNS and header checks have no
+- **Logic in plain C libraries** (`firmware/lib`): protocol, light model, JSON codec, Hue emulation, DNS and header checks have no
   ESP dependencies and are tested on the host with sanitizers. `firmware/src` holds only what needs hardware.
 
 ## Models
@@ -55,6 +55,17 @@ retries next to the lamp instead of across the network. The proxy remains a good
   would add a dependency and still leave the web page needing its own API.
 - All socket writes to WebSocket clients happen on the server task; other tasks only set "dirty" bits.
 - Wi-Fi modem sleep stays on because sharing the radio with Bluetooth requires it.
+
+## Alexa
+
+- **Hue emulation, not a skill.** A skill runs in the cloud and would need a server, accounts and a login. An Echo controls
+  a Hue bridge directly over the local network, so the bridge pretends to be one.
+- **Not Matter, on this board.** Matter would be the official way, but has to share about 80 KB of free memory with
+  Bluetooth, which cannot be switched off after pairing as Matter devices normally do. An ESP32-S3 with PSRAM could do it.
+- It is unofficial and Amazon can break it, so it is an extra: nothing else depends on it.
+- **Off by default**, because Home Assistant may already share the same lights with Alexa.
+- Alexa compares what it set with what it reads back. Colours are stored as 8-bit RGB, so the requested hue and saturation
+  are remembered and returned unrounded.
 
 ## Security
 

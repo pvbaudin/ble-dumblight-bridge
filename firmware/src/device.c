@@ -27,6 +27,9 @@ void device_init(void)
     if (nvs_open(NS, NVS_READONLY, &h) == ESP_OK) {
         size_t n = sizeof(g_device.name);
         nvs_get_str(h, "name", g_device.name, &n);
+        uint8_t hue = 0;
+        nvs_get_u8(h, "hue", &hue);
+        g_device.hue = hue;
         nvs_close(h);
     }
 }
@@ -37,6 +40,15 @@ void device_set_name(const char *name)
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
     if (nvs_set_str(h, "name", name) == ESP_OK) nvs_commit(h);
+    nvs_close(h);
+}
+
+void device_set_hue(bool on)
+{
+    g_device.hue = on;
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
+    if (nvs_set_u8(h, "hue", on) == ESP_OK) nvs_commit(h);
     nvs_close(h);
 }
 

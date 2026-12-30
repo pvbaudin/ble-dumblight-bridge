@@ -1,27 +1,33 @@
 # BLE Dumblight Bridge
 
-Make a dumb Bluetooth light smart: control it over Wi-Fi, from a web page or Home Assistant, with a cheap ESP32 board.
+Take control of cheap Bluetooth lights. A small ESP32 board near the light puts it on your Wi-Fi, so you are no longer tied
+to the phone app it came with.
 
-These lights only speak Bluetooth, so Home Assistant has to be within a few metres of them. The bridge sits near the light
-and passes commands along. Everything stays on your local network: no cloud, no account.
+- **Alexa:** "Alexa, set the sunset to red." An Echo controls the lights directly, with no skill, no hub and no Home Assistant.
+- **Home Assistant:** the bridge is discovered by itself, and each light becomes a normal light entity for dashboards and
+  automations.
+- **Any browser:** the bridge serves its own control page, like [WLED](https://kno.wled.ge) does for LED strips.
+
+Use one or all of them. Everything between the bridge and your lights is local: no account and no cloud service of its own.
 
 It was made for a sunset projector lamp. It also knows more than 100 other products of the same family, and the lights of
 the iDeal LED app. Only the sunset lamp has been tested; see [Supported lights](docs/LIGHTS.md).
 
 **The protocols are the work of [lednetwf_ble](https://github.com/8none1/lednetwf_ble) and
 [idealLED](https://github.com/8none1/idealLED)** by [@8none1](https://github.com/8none1) and contributors, the original
-Home Assistant integrations for these lights. If your Home Assistant is within Bluetooth range of the light, or you use
-Bluetooth proxies, use those: they need no bridge and do more.
+Home Assistant integrations for these lights. If you already run Home Assistant within Bluetooth range of the light, or with
+Bluetooth proxies, use those: they need no bridge and do more. This project is for everyone else, and for lights you want to
+keep working without Home Assistant.
 
 ```
-lamp <--Bluetooth--> ESP32 bridge <--Wi-Fi--> web page / Home Assistant
+lamp <--Bluetooth--> ESP32 bridge <--Wi-Fi--> Alexa / Home Assistant / web page
 ```
 
 <img src="docs/images/lights.png" width="260" alt="The web page of the bridge, controlling a lamp"> <img src="hardware/renders/simple_30pin_closed.png" width="380" alt="Render of the printable case">
 
 - Colour, white, brightness, the light's own effects, and smooth fades (what your model can do)
-- Set up from a phone, no app: the bridge opens its own setup page
-- Home Assistant finds the bridge by itself and follows changes as they happen
+- Every open page follows changes as they happen
+- Set up from a phone: the bridge opens its own setup page
 - Updates over Wi-Fi, with a way back if the new version does not start
 - [Printable snap-together case](hardware/README.md) (the simple version has been printed once and fits)
 
@@ -67,6 +73,8 @@ Under **Add a light**, search. Press **Blink** to see which lamp is which, then 
 
 <img src="docs/images/setup-4-find-lamp.png" width="260" alt="Search results, with a lamp blinking">
 
+You can now control it from the page. Next, connect Home Assistant, Alexa or both.
+
 ### 4. Add it to Home Assistant
 
 Needs Home Assistant 2026.2 or later.
@@ -80,12 +88,25 @@ Needs Home Assistant 2026.2 or later.
 
 Entities, actions and more help: [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md).
 
+### 5. Use it with Alexa
+
+No skill or Home Assistant needed, only an Echo on the same network. Skip this if Home Assistant already shares these
+lights with Alexa, or they appear twice.
+
+1. Give the light a name you can say, on its page under **Lights**.
+2. Under **Device**, switch on **Let Alexa control these lights**.
+3. Say "Alexa, discover devices" and wait about a minute.
+
+You can then say "Alexa, turn on *name*", "set *name* to 40 percent" or "set *name* to red". The light's effects are not
+available by voice. The bridge does this by pretending to be a Philips Hue bridge, which is unofficial: Amazon could break it.
+
 ## If something does not work
 
 | Problem | Try |
 |---|---|
 | The page does not open after Wi-Fi setup | Use the IP address instead of the `.local` name. If that fails too, the network probably isolates its devices: choose another, or allow access to the home network in the router |
 | The lamp is not found | Close its phone app, unplug and replug the lamp, move the bridge closer |
+| Alexa does not find the light | Check that the Echo is on the same network as the bridge, not a guest network, and discover again |
 | Slow reactions | Check the Wi-Fi signal on the bridge's Wi-Fi page and move it closer to the router |
 | Wrong network, or a new router | Hold the board's **BOOT** button for 3 seconds and release: the setup network opens for 10 minutes and nothing is lost |
 | Start over | Hold **BOOT** for 10 seconds: erases all settings |
@@ -106,7 +127,7 @@ The page has no password: anyone on your Wi-Fi can control the lamps and update 
 ## Tests
 
 ```sh
-cd firmware && pio test -e native          # protocol, light model, JSON, network helpers (ASan + UBSan)
+cd firmware && pio test -e native          # protocol, light model, JSON, Hue emulation, network helpers (ASan + UBSan)
 cd webui && node --test                    # page logic and browser tests (uses installed Chrome)
 python3 -m venv .venv && .venv/bin/pip install -r requirements_test.txt && .venv/bin/python -m pytest
 ```
@@ -116,6 +137,7 @@ Against a real bridge with a connected lamp (`HOST` is its address):
 ```sh
 .venv/bin/python tools/e2e.py HOST                          # API; add --ota FILE to test an update
 .venv/bin/python tools/e2e_pairing.py HOST                  # remove, scan, blink, add back
+.venv/bin/python tools/e2e_hue.py HOST                      # Hue emulation, acting as an Echo
 node tools/e2e_page.mjs http://HOST                         # the page, in Chrome
 BRIDGE_HOST=HOST .venv/bin/python -m pytest tests/test_live.py   # inside a Home Assistant core
 ```

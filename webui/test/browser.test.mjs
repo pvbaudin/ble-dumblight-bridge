@@ -187,6 +187,19 @@ run('falls back to polling without a WebSocket, shows disconnected, recovers', {
   await page.until(`${text('#linkText')} === 'Live' && document.getElementById('down').hidden`, 25000);
 });
 
+run('device: Alexa switch', { path: '/#device' }, async ({ page, sent, control }) => {
+  const on = "document.getElementById('hue').checked", click = "document.getElementById('hue').click()";
+  await page.until("document.getElementById('name').value !== ''");
+  assert.equal(await page.evaluate(on), false);
+  await page.evaluate(click);
+  await page.until(`${text('#toast')}.includes('can now find')`);
+  assert.deepEqual(sent('PATCH', '/info')[0].body, { hue_emulation: true });
+  assert.equal(await page.evaluate(on), true);
+  await control({ fail: { path: '/info', http: 500, code: 'internal' } });
+  await page.evaluate(click);
+  await page.until(on + " && !document.getElementById('hue').disabled"); // a failed change is taken back
+});
+
 run('device: rename, restart, factory reset and firmware upload', { path: '/#device' }, async ({ page, sent, mock }) => {
   await page.until("document.getElementById('name').value === 'BLE Dumblight Bridge'");
   await page.evaluate("document.getElementById('name').select()"); await page.type('Attic'); await page.click('Save name');

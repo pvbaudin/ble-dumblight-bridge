@@ -10,6 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "http_api.h"
+#include "hue_ssdp.h"
 #include "mdns_service.h"
 #include "nvs_flash.h"
 #include "wifi_manager.h"
@@ -60,6 +61,7 @@ void app_main(void)
     ESP_ERROR_CHECK(wifi_start(g_device.hostname, g_device.ap_ssid, http_push_info));
     ESP_ERROR_CHECK(mdns_service_start());
     ESP_ERROR_CHECK(http_api_start());
+    ESP_ERROR_CHECK_WITHOUT_ABORT(hue_ssdp_update());
     console_start();
     ESP_LOGI(TAG, "ready");
 
