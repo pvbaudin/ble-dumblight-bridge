@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';connect-src 'self' ws:;img-src data:;base-uri 'none';form-action 'none'">
+<link rel="icon" href="data:,">
+<title>BLE Dumblight Bridge</title>
+<style>
+:root{--bg:#eeebf1;--card:#fbfafc;--ink:#2a2230;--soft:#645a6d;--line:#d6cfdc;--edge:#8b8094;--fill:#3b2a47;--on-fill:#fff;--ember:#b34a1f;--bad:#a32328;--wall:#231b2a}
+@media(prefers-color-scheme:dark){:root{--bg:#141017;--card:#1f1a24;--ink:#f0eaf2;--soft:#afa4b8;--line:#3a3242;--edge:#81758b;--fill:#f2c79b;--on-fill:#2a1c12;--ember:#f09a63;--bad:#ff9a94;--wall:#0e0a11}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header,main{max-width:960px;margin:auto;padding:0 16px}
+.top{display:flex;align-items:center;gap:10px;padding-top:14px}
+.top svg{width:30px;height:30px;flex:none;color:var(--ember)}
+.top b{flex:1;min-width:0;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#link{font-size:14px;color:var(--soft);display:flex;align-items:center;gap:7px}
+#link i{width:10px;height:10px;border-radius:50%;border:2px solid #0000;background:var(--edge)}
+#link[data-s=live] i{background:#3f9463}
+#link[data-s=poll] i{background:#c98a1b}
+#link[data-s=down]{color:var(--bad)}#link[data-s=down] i{border-color:var(--bad);background:none}
+nav{display:flex;border-bottom:1px solid var(--line);margin-top:6px}
+nav a{flex:1;text-align:center;padding:12px 4px 10px;color:var(--soft);text-decoration:none;border-bottom:3px solid transparent;margin-bottom:-1px;white-space:nowrap}
+nav a[aria-current]{color:var(--ink);font-weight:600;border-color:var(--ember)}
+main{padding-top:22px;padding-bottom:96px}
+h1{font-size:26px;line-height:1.2;letter-spacing:-.015em;margin:0 0 10px}
+h2{font-size:18px;margin:0 0 8px}
+p{margin:0 0 14px;max-width:62ch}ul,ol,dl{margin:0 0 14px;padding:0}
+.soft{color:var(--soft)}.small{font-size:14px}.bad{color:var(--bad)}
+.any{overflow-wrap:anywhere;unicode-bidi:isolate}
+.down{background:var(--card);border:1px solid var(--bad);border-radius:10px;padding:10px 14px;margin:0 0 18px;max-width:none}
+button,select,input{font:inherit;color:inherit}
+button{min-height:44px;padding:8px 16px;border-radius:10px;border:1px solid var(--edge);background:transparent;cursor:pointer}
+button.go{background:var(--fill);color:var(--on-fill);border-color:var(--fill);font-weight:600}
+button.no{border-color:var(--bad);color:var(--bad)}
+button:disabled,fieldset:disabled,input:disabled{opacity:.5;cursor:default}
+fieldset:disabled :disabled{opacity:1}
+:focus-visible{outline:3px solid var(--ember);outline-offset:2px}
+[tabindex]:focus{outline:0}
+::file-selector-button{font:inherit;padding:9px 14px}
+input:not([type=range],[type=checkbox],[type=file]),select{width:100%;min-height:46px;padding:8px 12px;border-radius:10px;border:1px solid var(--edge);background:var(--card)}
+label{display:block;font-weight:600;font-size:15px;margin-bottom:5px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.field{margin-bottom:16px;max-width:420px}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+.panel,.list,.lamp{background:var(--card);border:1px solid var(--line);border-radius:14px}
+.panel{padding:16px;margin-bottom:16px}
+@media(prefers-reduced-motion:reduce){progress:indeterminate{display:none}}
+#cards{display:grid;gap:18px;grid-template-columns:repeat(auto-fill,minmax(min(100%,400px),1fr));align-items:start}
+.lamp{overflow:hidden}
+.wall{position:relative;overflow:hidden;background:var(--wall);color:#fff;min-height:138px;padding:16px;display:flex;flex-direction:column;justify-content:space-between}
+.wall>div{position:relative;max-width:58%}
+.wall h2{font-size:20px;line-height:1.2;margin:0 0 3px}
+.wall p{margin:0;font-size:14px}
+.wall .sun{position:absolute;max-width:none;right:-22px;top:-20px;width:178px;height:178px;border-radius:50%;border:1px solid #6d6077}
+.lit{border-color:transparent!important;background:radial-gradient(#fff9,#fff0 50%,#0004) var(--c);box-shadow:0 0 46px var(--c)}
+.wall .fx{background:linear-gradient(160deg,#ffb13d,#ff5a36 38%,#d62c7c 66%,#5a3bd6);box-shadow:0 0 46px #d62c7c}
+.body{padding:16px}
+.power{display:flex;gap:14px;align-items:flex-end;margin-bottom:16px}
+.power .sl{flex:1;margin:0}
+.power button{min-width:96px}
+.sl{margin-bottom:12px}
+.sl label{display:flex;justify-content:space-between;margin:0}
+.sl output{font-weight:400;color:var(--soft)}
+[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:44px;margin:0;background:none;touch-action:pan-y;cursor:pointer;display:block}
+[type=range]::-webkit-slider-runnable-track{height:12px;border-radius:6px;background:var(--t,var(--edge))}
+[type=range]::-moz-range-track{height:12px;border-radius:6px;background:var(--t,var(--edge))}
+[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;margin-top:-8px;border-radius:50%;background:#fff;border:2px solid #4a3d55;box-shadow:0 1px 4px #0005}
+[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;background:#fff;border:2px solid #4a3d55}
+.hue{--t:linear-gradient(90deg,red,#ff0,#0f0,#0ff,#00f,#f0f,red)}
+.sw{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:4px 0 14px}
+.sw button{padding:8px 2px 6px;border-color:var(--line);font-size:13px;line-height:1.2}
+.sw button::before{content:"";display:block;width:28px;height:28px;margin:0 auto 5px;border-radius:50%;background:var(--c);border:1px solid #0003}
+.sw [aria-pressed=true]{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink);font-weight:600}
+summary{padding:11px 0;cursor:pointer;font-weight:600;font-size:15px}
+details{border-top:1px solid var(--line)}
+.foot{border-top:1px solid var(--line);padding-top:14px}
+.foot button{flex:1}
+.foot form,.ask{flex:1 1 100%}
+.ask p{margin-bottom:10px}
+.note{margin:12px 0 0}.note:empty{display:none}
+.bars{display:inline-flex;gap:2px;align-items:flex-end;height:14px;margin-right:6px;vertical-align:-2px}
+.bars i{width:4px;height:25%;border-radius:1px;background:currentColor;opacity:.28}
+.bars i:nth-child(2){height:50%}.bars i:nth-child(3){height:75%}.bars i:nth-child(4){height:100%}
+.bars .on{opacity:1}
+ul{list-style:none}
+.list:empty{display:none}
+.list>li+li{border-top:1px solid var(--line)}
+#found>li{padding:14px 16px;display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}
+#found .who{flex:1 1 150px;min-width:0}
+#found form,#found .note{flex:1 1 100%;margin:0}
+#nets button{width:100%;border:0;border-radius:14px;padding:12px 16px;display:flex;gap:12px;text-align:left;align-items:center}
+#nets .any{flex:1;min-width:0}
+dl{display:grid;grid-template-columns:auto 1fr;gap:7px 18px}
+dt{color:var(--soft)}dd{margin:0;overflow-wrap:anywhere}
+.addr{display:block;font-weight:600;font-size:18px;user-select:all;-webkit-user-select:all;overflow-wrap:anywhere;margin:2px 0 6px}
+ol{padding-left:22px}ol li{margin-bottom:12px}
+#wifiSkip{margin-top:28px}
+.check{display:flex;gap:10px;align-items:center;font-weight:400;min-height:44px;margin:0}
+.check input{width:20px;height:20px;accent-color:var(--ember)}
+progress{width:100%;height:10px;accent-color:var(--ember);display:block;margin:0 0 12px}
+#toast{position:fixed;left:16px;right:16px;bottom:16px;margin:auto;width:fit-content;max-width:min(480px,calc(100% - 32px));background:var(--ink);color:var(--bg);border-radius:12px;padding:12px 18px;overflow-wrap:anywhere}
+#toast:empty{display:none}
+@media(min-width:720px){header{display:flex;align-items:flex-end;gap:28px;border-bottom:1px solid var(--line)}.top{flex:1;min-width:0;padding-bottom:11px}nav{border:0}nav a{padding:14px 14px 11px}main{padding-top:32px}.narrow{max-width:600px}}
+</style>
+</head>
+<body>
+<header>
+<div class="top"><svg viewBox="0 0 30 30" aria-hidden="true"><path d="M4 18a11 11 0 0 1 22 0z" fill="currentColor"/><path d="M2 22h26M7 26h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+<b id="bridge" class="any">BLE Dumblight Bridge</b><span id="link" role="status"><i></i><span id="linkText">Connecting</span></span></div>
+<nav aria-label="Main"><a href="#lights">Lights</a><a href="#add">Add a light</a><a href="#wifi">Wi-Fi</a><a href="#device">Device</a></nav>
+</header>
+<main>
+<p id="down" class="down" hidden>Disconnected from the bridge. Trying again. Check your network and the bridge's power.</p>
+
+<section id="v-lights" hidden>
+<h1 tabindex="-1">Lights</h1>
+<p id="lightsEmpty" class="soft">Loading your lights.</p>
+<p id="lightsAdd" hidden><button class="go" data-go="add">Add a light</button></p>
+<div id="cards"></div>
+</section>
+
+<section id="v-add" class="narrow" hidden>
+<h1 tabindex="-1">Add a light</h1>
+<p class="soft">Plug the lamp in near the bridge and close any phone app that controls it.</p>
+<div class="row"><button class="go" id="scan">Search for lights</button><span id="scanText" class="soft" role="status"></span></div>
+<br><ul id="found" class="list"></ul>
+</section>
+
+<section id="v-wifi" class="narrow" hidden>
+<h1 tabindex="-1" id="wifiTitle">Wi-Fi</h1>
+<p id="wifiLead" class="soft"></p>
+<div id="wifinow" class="panel" hidden><dl><dt>Network</dt><dd id="wnSsid" class="any"></dd><dt>Address</dt><dd id="wnIp"></dd><dt>Signal</dt><dd id="wnSig"></dd></dl>
+<div class="row"><button id="wifiChange">Change network</button><button id="wifiForget" class="no">Forget this network</button></div></div>
+<div id="wifipick" hidden><h2>Choose your network</h2><p id="netsText" class="soft" role="status"></p><ul id="nets" class="list"></ul>
+<div class="row"><button id="netsAgain">Search again</button><button id="netsManual">Enter a hidden network</button></div></div>
+<form id="wifiform" class="panel" autocomplete="off" hidden novalidate><h2 id="wfTitle" class="any"></h2>
+<div class="field" id="wfSsidRow"><label for="wfSsid">Network name</label><input id="wfSsid" autocapitalize="none" spellcheck="false"></div>
+<div class="field" id="wfPassRow"><label for="wfPass">Password</label><input id="wfPass" type="password" autocapitalize="none" spellcheck="false" aria-describedby="wfError"><label class="check"><input type="checkbox" id="wfShow">Show password</label></div>
+<p id="wfError" class="bad" role="alert"></p>
+<div class="row"><button class="go" id="wfGo">Connect</button><button type="button" id="wfBack">Back to networks</button></div></form>
+<div id="wifibusy" class="panel" role="status" hidden><p id="wbText" class="any"></p><progress aria-label="Connecting"></progress><p class="soft small">This can take up to 30 seconds.</p></div>
+<div id="wifidone" class="panel" role="status" hidden><h2 id="wdTitle" class="any" tabindex="-1"></h2><p id="wdText"></p>
+<ol><li id="wdJoin" class="any"></li><li>Open one of these addresses in your browser:<span class="addr" id="wdHost"></span><span class="addr" id="wdIp"></span></li><li>Home Assistant should discover the bridge by itself.</li></ol></div>
+<p id="wifiSkip" hidden><button data-go="lights">Use the lights without Wi-Fi</button></p>
+</section>
+
+<section id="v-device" class="narrow" hidden>
+<h1 tabindex="-1">Device</h1>
+<form id="nameForm" class="panel" novalidate><div class="field"><label for="name">Bridge name</label><input id="name" autocomplete="off"></div><button>Save name</button></form>
+<div class="panel"><dl id="facts"></dl></div>
+<form id="ota" class="panel" novalidate><h2>Update firmware</h2><p class="soft small">Choose the firmware .bin file for this bridge. If no file picker opens, use your normal browser instead of the sign-in page.</p>
+<div class="field"><label for="otaFile">Firmware file</label><input id="otaFile" type="file" accept=".bin,application/octet-stream" style="max-width:100%"></div>
+<progress id="otaBar" max="100" value="0" aria-label="Upload progress" hidden></progress><p id="otaText" role="status"></p><button id="otaGo">Upload and restart</button></form>
+<div class="panel"><h2>Restart or reset</h2><p class="soft small">A restart keeps everything. A factory reset erases everything.</p>
+<p id="devText" role="status"></p><div class="row"><button id="reboot">Restart bridge</button><button id="reset" class="no">Factory reset</button></div></div>
+</section>
+</main>
+<div id="toast" role="status"></div>
+
+<script id="logic">
+// Pure logic: no DOM and no network. webui/test loads this block on its own.
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const signal=r=>!r?{bars:0,word:'No signal'}:r>=-60?{bars:4,word:'Strong'}:r>=-70?{bars:3,word:'Good'}:r>=-80?{bars:2,word:'Fair'}:{bars:1,word:'Weak'};
+// The bridge keeps colour at full brightness, so hue and saturation describe it completely.
+function hsToRgb(h,s){
+	const f=n=>{const k=(n+h/60)%6;return Math.round(255*(1-s/100*clamp(Math.min(k,4-k),0,1)))};
+	return[f(5),f(3),f(1)];
+}
+function rgbToHs([r,g,b]){
+	const m=Math.max(r,g,b),d=m-Math.min(r,g,b);
+	if(!d)return[0,0];
+	const h=m===r?(g-b)/d:m===g?2+(b-r)/d:4+(r-g)/d;
+	return[Math.round(h*60+360)%360,Math.round(d/m*100)];
+}
+const near=(a,b,t=6)=>a.every((v,i)=>Math.abs(v-b[i])<=t);
+const percent=b=>Math.max(1,Math.round(b/255*100));
+// Names come from strangers: make control and text-direction characters visible.
+const clean=s=>String(s??'').replace(/[\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g,'\ufffd');
+const bytes=s=>new TextEncoder().encode(s).length;
+const nameError=s=>!s.trim()?'Enter a name.':bytes(s.trim())>32?'That name is too long. Use up to 32 plain characters.':'';
+function passwordError(p,secure){
+	if(!p)return secure?'Enter the network password.':'';
+	return p.length<8?'Wi-Fi passwords have at least 8 characters.':bytes(p)>64?'That password is too long.':'';
+}
+const MODES=['rgb','white','effect'];
+// Combine two unsent requests. The later one wins; rgb, white and effect exclude each other.
+function mergePatch(a,b){
+	const m={...a};
+	delete m.transition;
+	if(MODES.some(k=>k in b))MODES.forEach(k=>delete m[k]);
+	if(!('on'in b))delete m.on;
+	return Object.assign(m,b);
+}
+function applyPatch(s,p){
+	const n={...s,on:p.on!==false};
+	if('brightness'in p)n.brightness=p.brightness;
+	if('effect_speed'in p)n.effect_speed=p.effect_speed;
+	if(p.rgb){n.rgb=p.rgb;n.mode='rgb';n.effect=null}
+	if(p.white){n.mode='white';n.effect=null}
+	if(p.effect!=null){n.mode='effect';n.effect=p.effect}
+	return n;
+}
+// At most one request per interval and one in flight; the newest value is always sent.
+function createSender(send,{interval=125,now=Date.now,later=setTimeout}={}){
+	let pending=null,busy=false,timer=false,last=-Infinity;
+	function pump(){
+		if(busy||timer||!pending)return;
+		const wait=last+interval-now();
+		if(wait>0){timer=true;later(()=>{timer=false;pump()},wait);return}
+		const p=pending;pending=null;busy=true;last=now();
+		Promise.resolve().then(()=>send(p)).catch(()=>{}).then(()=>{busy=false;pump()});
+	}
+	return{push(p){pending=pending?mergePatch(pending,p):p;pump()},active:()=>busy||!!pending};
+}
+// While a control is in use, and just after, local state beats incoming updates.
+function createHold({ms=1200,now=Date.now}={}){
+	let drag=false,until=0;
+	return{drag(v){drag=v;until=now()+ms},touch(){until=now()+ms},clear(){drag=false;until=0},held:()=>drag||now()<until};
+}
+const wifiOutcome=(w,ssid)=>w.connected&&w.ssid===ssid?'connected':w.last_error||'connecting';
+const wifiError=c=>({auth:'The network refused that password. Check it and try again.',not_found:'The bridge could not find that network. Check the name and that the router offers 2.4 GHz.',timeout:'The network did not answer. Move the bridge closer to the router and try again.'})[c]||'The bridge could not join that network. Try again.';
+const errorText=(c,m)=>({unreachable:'The bridge did not answer. Try again.',offline:'The lamp is out of reach. Check that it has power.',busy:'The bridge is busy. Try again in a few seconds.',full:'The bridge has no room for another light. Remove one first.',exists:'That light is already added.',unsupported:'This lamp type is not supported.',not_found:'The bridge no longer knows that light.'})[c]||m||'Something went wrong. Try again.';
+function duration(s){
+	const d=Math.floor(s/86400),h=Math.floor(s/3600)%24,m=Math.floor(s/60)%60;
+	return d?`${d} d ${h} h`:h?`${h} h ${m} min`:m?`${m} min`:`${Math.floor(s)} s`;
+}
+const backoff=n=>Math.min(15000,1000*2**n);
+const sortDevices=l=>[...l].sort((a,b)=>b.rssi-a.rssi);
+const key=a=>String(a).replace(/[^0-9a-f]/gi,'').toLowerCase();
+function freeName(taken){let n='Sunset lamp',i=2;while(taken.includes(n))n='Sunset lamp '+i++;return n}
+</script>
+<script>
+(()=>{
+'use strict';
+// $.scan is the element with id "scan".
+const $=new Proxy({},{get:(_,id)=>document.getElementById(id)});
+// Everything shown goes through text() or el(): cleaned, and set as text nodes. Nothing parses HTML.
+const text=(n,s)=>{n=n.nodeType?n:$[n];s=clean(s);if(n.textContent!==s)n.textContent=s};
+const show=(n,v)=>{n=n.nodeType?n:$[n];if(n.hidden===!!v)n.hidden=!v};
+function el(tag,props,...kids){
+	const n=document.createElement(tag);
+	for(const k in props){const v=props[k];k==='class'?n.className=v:k.startsWith('on')?n.addEventListener(k.slice(2),v):k in n?n[k]=v:n.setAttribute(k,v)}
+	n.append(...kids.map(k=>k.nodeType?k:clean(k)));return n;
+}
+const div=(cls,...kids)=>el('div',{class:cls},...kids);
+const btn=(label,onclick,cls='')=>el('button',{type:'button',class:cls,onclick},label);
+const why=e=>errorText(e.api,e.message);
+const PRESETS=[['Golden',[255,150,0]],['Sunset',[255,80,0]],['Ember',[255,35,0]],['Coral',[255,75,60]],['Rose',[255,25,100]],['Violet',[150,40,255]],['Dusk',[45,60,255]]];
+const FADES=[['','Default'],[1,'1 second'],[3,'3 seconds'],[10,'10 seconds'],[30,'30 seconds'],[60,'1 minute'],[300,'5 minutes'],[600,'10 minutes']];
+const now=()=>Date.now();
+let info=null,lights=null,effects=[],link='start',blink=null,uid=0;
+
+const REJOIN='To set it up again, join the Wi-Fi network whose name starts with BLE-Dumblight-Bridge-.';
+let toastTimer;
+function say(m){clearTimeout(toastTimer);text('toast',m);toastTimer=setTimeout(()=>text('toast',''),6000)}
+const fail=e=>say(why(e));
+
+async function api(method,path,body,ms=8000){
+	const ctl=new AbortController(),t=setTimeout(()=>ctl.abort(),ms),opt={method,signal:ctl.signal,cache:'no-store'};
+	if(method!=='GET'){opt.headers={'Content-Type':'application/json'};if(body!==undefined)opt.body=JSON.stringify(body)}
+	let r,data=null;
+	try{r=await fetch('/api'+path,opt);const s=await r.text();try{data=s?JSON.parse(s):null}catch{}}
+	catch(e){throw{api:'unreachable'}}
+	finally{clearTimeout(t)}
+	if(!r.ok)throw{api:data&&data.error,message:data&&data.message};
+	return data;
+}
+function sig(n,rssi){const s=signal(rssi);if(n.textContent!==s.word){n.replaceChildren(el('span',{class:'bars','aria-hidden':true},...[1,2,3,4].map(i=>el('i',{class:i>s.bars?'':'on'}))),s.word)}}
+
+// Puts a node in place of a row's buttons. Returns a function that puts the buttons back.
+function swap(row,node){
+	const kids=[...row.children],from=document.activeElement;
+	kids.forEach(k=>k.hidden=true);row.append(node);
+	return()=>{node.remove();kids.forEach(k=>k.hidden=false);from.focus()};
+}
+// Captive portal pages have no confirm() dialog, so questions open in the page.
+function ask(row,question,yes,run){
+	const no=btn('Cancel',()=>close());
+	const close=swap(row,el('div',{class:'ask',role:'group','aria-label':question,onkeydown:e=>e.key==='Escape'&&close()},el('p',{class:'any'},question),div('row',btn(yes,()=>{close();run().catch(fail)},'no'),no)));
+	no.focus();
+}
+const place=(ul,i,n)=>ul.children[i]===n||ul.insertBefore(n,ul.children[i]||null);
+function nameForm(value,label,save,cancel){
+	const id='n'+ ++uid,input=el('input',{id,value,autocomplete:'off'}),err=el('p',{class:'bad small',role:'alert'}),go=el('button',{class:'go'},label);
+	const f=el('form',{noValidate:true,onkeydown:e=>e.key==='Escape'&&cancel(),onsubmit:async e=>{
+		e.preventDefault();const bad=nameError(input.value);text(err,bad);if(bad)return input.focus();
+		go.disabled=true;try{await save(input.value.trim())}catch(x){text(err,why(x))}go.disabled=false;
+	}},div('field',el('label',{htmlFor:id},'Name'),input,err),div('row',go,btn('Cancel',cancel)));
+	f.start=()=>{input.focus();input.select()};return f;
+}
+
+// Navigation
+const VIEWS=['lights','add','wifi','device'];
+let view='',chosen=VIEWS.includes(location.hash.slice(1));
+function route(focus){
+	const h=location.hash.slice(1),v=VIEWS.includes(h)?h:!chosen&&info&&info.wifi.mode==='ap'?'wifi':'lights';
+	if(v===view)return;
+	view=v;VIEWS.forEach(x=>show('v-'+x,x===v));
+	document.querySelectorAll('nav a').forEach(a=>a.hash==='#'+v?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
+	if(focus){scrollTo(0,0);$['v-'+v].querySelector('h1').focus()}
+	if(v==='add')api('GET','/scan').then(onScan).catch(()=>{});
+	if(v==='wifi')openWifi();
+	if(v==='device')api('GET','/info').then(onInfo).catch(()=>{});
+}
+addEventListener('hashchange',()=>{chosen=true;route(true)});
+document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{chosen=true;location.hash=b.dataset.go});
+
+// Live updates
+let sock=null,tries=0,heard=0,retry,pollTimer,quiet=false,restart=null,boot=0;
+function setLink(s){
+	if(link===s)return;link=s;$.link.dataset.s=s;
+	text('linkText',{live:'Live',poll:'Connected, slower updates',down:'Disconnected'}[s]);
+	show('down',s==='down');paintAll();
+}
+function connect(){
+	clearTimeout(retry);if(sock)return;
+	let ws;
+	try{ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/api/ws')}catch(e){return dropped()}
+	sock=ws;heard=now();
+	const slow=setTimeout(()=>ws.readyState===0&&drop(ws),6000);
+	ws.onmessage=e=>{if(sock!==ws)return;tries=0;heard=now();setLink('live');let m;try{m=JSON.parse(e.data)}catch(x){return}onEvent(m)};
+	ws.onclose=ws.onerror=()=>{clearTimeout(slow);drop(ws)};
+}
+function drop(ws){if(sock!==ws)return;sock=null;try{ws.close()}catch{}dropped()}
+function dropped(){clearTimeout(retry);retry=setTimeout(connect,backoff(tries++));poll()}
+const open=()=>sock&&sock.readyState===1;
+async function poll(){
+	clearTimeout(pollTimer);if(open())return;
+	if(!quiet)try{
+		const l=await api('GET','/lights',0,5000),i=await api('GET','/info',0,5000);
+		if(open())return;
+		setLink('poll');onLights(l.lights);onInfo(i);
+	}catch(e){if(open())return;setLink('down')}
+	clearTimeout(pollTimer);pollTimer=setTimeout(poll,3000);
+}
+setInterval(()=>{if(open()&&now()-heard>75000)drop(sock)},5000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!sock){tries=0;connect()}});
+function onEvent(m){
+	const f={lights:()=>onLights(m.lights),info:()=>onInfo(m.info),scan:()=>onScan(m),identify:()=>onBlink(m.address,m.status)}[m.type];
+	if(f)f();
+}
+function onInfo(i){
+	if(!i)return;
+	// A start time later than the known one means the bridge has restarted.
+	const was=boot;boot=now()-i.uptime*1000;
+	if(restart&&boot>was+2000){text(restart,'The bridge is back, running version '+i.version+'.');restart=null}
+	const first=!info;info=i;
+	const name=clean(i.name);text('bridge',name);document.title=name;
+	if(document.activeElement!==$.name)$.name.value=i.name;
+	const f=[['Version',i.version],['Running for',duration(i.uptime)],['Free memory',Math.round(i.free_heap/1024)+' KB, lowest '+Math.round(i.min_free_heap/1024)+' KB'],['Last start',i.reset_reason],['Lights',(lights?lights.length:0)+' of '+i.max_lights],['Local name',i.hostname+'.local'],['Bridge ID',i.id]];
+	const dl=$.facts;if(!dl.children.length)f.forEach(([k])=>dl.append(el('dt',{},k),el('dd')));
+	f.forEach(([,v],n)=>text(dl.children[n*2+1],v));
+	if(first)route(false);
+	paintWifi();
+}
+
+// Blink (identify)
+let blinkTimer;
+function startBlink(address){
+	onBlink(address,'connecting');
+	api('POST','/identify',{address}).then(()=>{if(link!=='live')onBlink(address,'blinking')}).catch(e=>{blink=null;clearTimeout(blinkTimer);paintAll();fail(e)});
+}
+function onBlink(address,status){
+	clearTimeout(blinkTimer);blink={id:key(address),status};
+		blinkTimer=setTimeout(()=>{blink=null;paintAll()},!blinking()?5000:link==='live'?25000:7000);
+	paintAll();
+}
+const blinkText=id=>!blink||blink.id!==id?'':{connecting:'Connecting to the lamp.',blinking:'Blinking now. Look for the lamp that flashes.',done:'Finished blinking.',failed:'The bridge could not reach this lamp. Move it closer or turn it off and on.'}[blink.status]||'';
+const blinking=()=>!!blink&&/ing$/.test(blink.status);
+
+// Lights
+const cards=new Map();
+function slider(label,min,max,cls,c,toPatch,format){
+	const id='s'+ ++uid,out=el('output',{htmlFor:id}),input=el('input',{type:'range',id,min,max,class:cls});
+	const go=live=>{const v=+input.value;c.command(toPatch(v),live);mark(v)};
+	const mark=v=>{const t=format(v);text(out,t);input.setAttribute('aria-valuetext',t)};
+	input.onpointerdown=()=>c.grab();
+	input.onpointerup=input.onpointercancel=input.onblur=()=>{c.hold.drag(false);c.settle()};
+	input.oninput=()=>go(true);
+	input.onchange=()=>{go(false);c.hold.drag(false);c.settle()};
+	return{row:div('sl',el('label',{htmlFor:id},label,out),input),input,set(v){if(+input.value!==v)input.value=v;mark(v)}};
+}
+function makeCard(light){
+	const c={id:light.id,light,local:null,hold:createHold(),hue:20,sat:100,speed:50,error:''};
+	let fade='',settleTimer;
+	try{fade=localStorage.getItem('fade:'+c.id)||''}catch{}
+	const state=()=>c.local&&(c.hold.held()||sender.active())?c.local:c.light.state||{on:false,mode:'rgb',brightness:255,rgb:[255,80,0],effect:null,effect_speed:50};
+	const sender=createSender(async p=>{
+		try{const l=await api('POST','/lights/'+c.id+'/state',p,5000);if(l&&l.id===c.id)c.light=l;c.error=''}
+		catch(e){c.hold.clear();c.local=null;c.error=why(e)}
+		c.settle();
+	});
+	c.settle=()=>{clearTimeout(settleTimer);paint();settleTimer=setTimeout(paint,1300)};
+	// live: the slider is still moving. With a fade chosen only the final value is sent,
+	// because every request would restart the fade.
+	c.command=(patch,live)=>{
+		c.local=applyPatch(state(),patch);c.hold.touch();
+		if(!(live&&fade)){
+			if(fade&&patch.effect===undefined&&patch.effect_speed===undefined)patch={...patch,transition:+fade};
+			sender.push(patch);
+		}
+		c.settle();
+	};
+	c.grab=()=>{c.local=state();c.hold.drag(true)};
+	const colour=()=>({rgb:hsToRgb(c.hue,c.sat)});
+	const title=el('h2',{class:'any'}),status=el('p',{class:'any'}),signal=el('p'),sun=el('div',{class:'sun','aria-hidden':true});
+	const power=btn('',()=>c.command({on:!state().on}));
+	const bright=slider('Brightness',1,255,'',c,v=>({brightness:v}),v=>percent(v)+'%');
+	const hue=slider('Colour',0,359,'hue',c,v=>{c.hue=v;return colour()},v=>v+'°');
+	const sat=slider('Colour strength',0,100,'',c,v=>{c.sat=v;return colour()},v=>v+'%');
+	const swatches=PRESETS.map(([n,rgb])=>{const b=btn(n,()=>c.command({rgb}));b.style.setProperty('--c',`rgb(${rgb})`);b.rgb=rgb;return b});
+	const white=btn('White',()=>c.command({white:true}));white.style.setProperty('--c','#fff6e8');
+	const fx=el('select',{id:'e'+ ++uid,onchange:()=>c.command(fx.value?{effect:+fx.value,effect_speed:c.speed}:{rgb:state().rgb})});
+	const speed=slider('Effect speed',0,100,'',c,v=>{c.speed=v;return{effect_speed:v}},v=>v+'%');
+	const fades=el('select',{id:'f'+ ++uid,onchange:()=>{fade=fades.value;try{localStorage.setItem('fade:'+c.id,fade)}catch{}}},...FADES.map(([v,t])=>el('option',{value:v},t)));
+	fades.value=fade;
+	const controls=el('fieldset',{'aria-label':'Controls'},
+		div('power',bright.row,power),hue.row,sat.row,el('div',{class:'sw',role:'group','aria-label':'Colours'},...swatches,white),
+		el('details',{},el('summary',{},'Effects and fade'),
+			div('field',el('label',{htmlFor:fx.id},'Effect'),fx),speed.row,
+			div('field',el('label',{htmlFor:fades.id},'Fade time'),fades,el('p',{class:'soft small'},'For colour, brightness and power changes.'))));
+	const blinkB=btn('Blink',()=>startBlink(c.light.address));
+	const rename=btn('Rename',()=>{
+		const f=nameForm(c.light.name,'Save name',async name=>{c.light=await api('PATCH','/lights/'+c.id,{name});done();paint()},()=>done()),done=swap(foot,f);
+		f.start();
+	});
+	const remove=btn('Remove',()=>ask(foot,`Remove ${c.light.name}? You can add it again later.`,'Remove light',async()=>{
+		await api('DELETE','/lights/'+c.id);onLights(lights.filter(l=>l.id!==c.id));say('Light removed.');$['v-lights'].querySelector('h1').focus();
+	}));
+	const foot=div('row foot',blinkB,rename,remove),note=el('p',{class:'note small',role:'status'});
+	c.node=el('article',{class:'lamp'},div('wall',sun,el('div',{},title,status),el('div',{},signal)),div('body',controls,foot,note));
+	let listed=null;
+	function paint(){
+		const l=c.light,s=state(),up=link!=='down',name=clean(l.name)||'Unnamed light',fxOn=s.mode==='effect',isWhite=s.mode==='white';
+		controls.disabled=!up||!l.connected;
+		if(controls.disabled){c.hold.clear();c.local=null}
+		text(title,name);c.node.setAttribute('aria-label',name);
+		if(listed!==effects){listed=effects;fx.replaceChildren(el('option',{value:''},'None'),...effects.map(e=>el('option',{value:e.id},e.name)))}
+		const e=fxOn?effects.find(x=>x.id===s.effect):null;
+		if(s.effect!=null&&![...fx.options].some(o=>o.value===String(s.effect)))fx.append(el('option',{value:s.effect},'Effect '+s.effect));
+		text(status,!l.connected?'Out of reach':!l.state&&!c.local?'Waiting for the lamp to report':!s.on?'Off':'On, '+(isWhite?'white':fxOn?(e?e.name:'effect'):percent(s.brightness)+'%'));
+		sig(signal,l.connected?l.rssi:0);
+		text(power,s.on?'Turn off':'Turn on');power.className=s.on?'':'go';
+		bright.set(s.brightness);
+		if(!near(hsToRgb(c.hue,c.sat),s.rgb,3))[c.hue,c.sat]=rgbToHs(s.rgb);
+		hue.set(c.hue);sat.set(c.sat);
+		sat.input.style.setProperty('--t',`linear-gradient(90deg,#fff,rgb(${hsToRgb(c.hue,100)}))`);
+		if(fxOn)c.speed=s.effect_speed;
+		speed.set(c.speed);speed.input.disabled=!fxOn;
+		const v=s.effect==null?'':String(s.effect);if(fx.value!==v)fx.value=v;
+		swatches.forEach(b=>b.setAttribute('aria-pressed',s.mode==='rgb'&&near(b.rgb,s.rgb)));
+		white.setAttribute('aria-pressed',isWhite);
+		const lit=s.on&&l.connected;
+		sun.className='sun'+(lit?fxOn?' lit fx':' lit':'');
+		sun.style.setProperty('--c',isWhite?'#ffeccf':`rgb(${s.rgb})`);
+		sun.style.opacity=lit?.45+.55*s.brightness/255:1;
+		blinkB.disabled=!up||blinking();rename.disabled=remove.disabled=!up;
+		const b=blinkText(c.id);text(note,b||c.error);note.classList.toggle('bad',!b);
+	}
+	c.paint=paint;return c;
+}
+function onLights(list){
+	lights=list;const ids=new Set(list.map(l=>l.id));
+	for(const[id,c]of cards)if(!ids.has(id)){c.node.remove();cards.delete(id)}
+	list.forEach((l,i)=>{
+		let c=cards.get(l.id);
+		if(!c)cards.set(l.id,c=makeCard(l));
+		if(l.connected&&!c.light.connected)c.error='';
+		c.light=l;c.paint();
+		place($.cards,i,c.node);
+	});
+	show('lightsEmpty',!list.length);show('lightsAdd',!list.length);
+	text('lightsEmpty','No lights yet. Search for a lamp near the bridge.');
+}
+function paintAll(){cards.forEach(c=>c.paint());paintScan()}
+
+// Add a light
+let scanning=false,devices=[],searched=false,scanPoll;
+const rows=new Map();
+$.scan.onclick=async()=>{
+	searched=true;scanning=true;paintScan();
+	try{await api('POST','/scan',{duration:15})}catch(e){if(e.api!=='busy'){scanning=false;paintScan();return fail(e)}}
+	watchScan();
+};
+// Covers the case where the live connection is not available.
+function watchScan(){clearTimeout(scanPoll);scanPoll=setTimeout(async()=>{if(link!=='live')try{onScan(await api('GET','/scan'))}catch{}if(scanning)watchScan()},1200)}
+function onScan(s){const was=scanning;scanning=!!s.scanning;devices=sortDevices(s.devices||[]);if(scanning){searched=true;if(!was)watchScan()}paintScan()}
+function makeRow(d){
+	const r={d,form:null},name=div('any'),meta=div('soft small any'),signal=div('small'),note=el('p',{class:'note small',role:'status'});
+	const test=btn('Blink',()=>startBlink(r.d.address));
+	const add=btn('Add',()=>{
+		const close=()=>{r.form.remove();r.form=null;paintScan();add.focus()};
+		r.form=nameForm(freeName((lights||[]).map(l=>l.name)),'Add light',async n=>{
+			const l=await api('POST','/lights',{address:r.d.address,name:n},15000);
+			r.d.added=true;close();if(l&&lights&&!lights.some(x=>x.id===l.id))onLights([...lights,l]);say(n+' is added. Find it under Lights.');
+		},close);
+		r.node.append(r.form);paintScan();r.form.start();
+	},'go');
+	r.node=el('li',{},div('who',name,meta,signal),test,add,note);
+	r.paint=()=>{
+		const d=r.d,added=d.added||cards.has(d.id),n=clean(d.name)||'Unnamed device';
+		text(name,n);sig(signal,d.rssi);
+		text(meta,(d.supported?added?'Already added. ':'':'Not supported. ')+(d.model?d.model+', ':'')+d.address);
+		show(test,d.supported);show(add,d.supported&&!added&&!r.form);
+		add.disabled=link==='down';test.disabled=add.disabled||blinking();
+		test.setAttribute('aria-label','Blink '+n);add.setAttribute('aria-label','Add '+n);
+		text(note,blinkText(d.id));
+	};
+	return r;
+}
+function paintScan(){
+	const ul=$.found,seen=new Set(devices.map(d=>d.id));
+	for(const[id,r]of rows)if(!seen.has(id)&&!r.form){r.node.remove();rows.delete(id)}
+	// Keep the order still while someone is using a row, so buttons do not move under a finger.
+	const still=ul.contains(document.activeElement)||blinking();
+	devices.forEach((d,i)=>{
+		let r=rows.get(d.id);const fresh=!r;
+		if(fresh)rows.set(d.id,r=makeRow(d));
+		r.d=d;r.paint();
+		if(!still)place(ul,i,r.node);else if(fresh)ul.append(r.node);
+	});
+	const n=devices.length;
+	$.scan.disabled=scanning||link==='down';text('scan',searched?'Search again':'Search for lights');
+	text('scanText',scanning?n?`Searching. ${n} found so far.`:'Searching.':!searched?'':n?`${n} found.`:'Nothing found. Check that the lamp has power.');
+}
+
+// Wi-Fi
+let phase='now',target=null,netsBusy=false,guided=false;
+function openWifi(){
+	if(!info)return;
+	if(phase==='now'||phase==='pick'||phase==='done'&&info.wifi.mode==='sta')phase=info.wifi.connected?'now':'pick';
+	paintWifi();if(phase==='pick'&&!$.nets.children.length)findNets();
+}
+function paintWifi(){
+	if(!info)return;
+	const w=info.wifi;if(w.mode==='ap')guided=true;
+	const first=guided&&phase!=='now';
+	text('wifiTitle',first?'Set up your bridge':'Wi-Fi');
+	text('wifiLead',phase==='done'?'':first?'Connect the bridge to your home Wi-Fi (2.4 GHz) so your phone and Home Assistant can reach it.':!w.connected?'The bridge cannot reach its saved network. It keeps trying, or choose another one here.':phase==='now'?'The bridge is connected to your network.':'After the change, connect this device to the new network too.');
+	['now','pick','form','busy','done'].forEach(p=>show('wifi'+p,p===phase&&(p!=='now'||w.connected)));
+	show('wifiSkip',first&&(phase==='pick'||phase==='form'));
+	text('wnSsid',w.ssid);text('wnIp',w.ip);sig($.wnSig,w.rssi);
+	if(phase==='now'&&!w.connected&&view==='wifi')openWifi();
+}
+async function findNets(){
+	if(netsBusy)return;netsBusy=true;$.netsAgain.disabled=true;text('netsText','Searching for networks.');
+	try{
+		const r=await api('GET','/wifi/scan',0,15000),list=(r.networks||[]).filter(n=>n.ssid).sort((a,b)=>b.rssi-a.rssi);
+		$.nets.replaceChildren(...list.map(n=>{const s=el('span',{class:'small soft'});sig(s,n.rssi);
+			const b=btn('',()=>openForm(n));b.append(el('span',{class:'any'},n.ssid),el('span',{class:'small soft'},n.secure?'':'Open'),s);return el('li',{},b)}));
+		text('netsText',list.length?'':'No networks found. Move the bridge closer to your router.');
+	}catch(e){text('netsText',why(e))}
+	netsBusy=false;$.netsAgain.disabled=false;
+}
+function openForm(net){
+	target=net;phase='form';paintWifi();
+	text('wfTitle',net?net.ssid:'Hidden network');text('wfError',net&&!net.secure?'This network has no password, so others can read its traffic.':'');
+	show('wfSsidRow',!net);show('wfPassRow',!net||net.secure);$.wfPass.value='';if(!net)$.wfSsid.value='';
+	(net?net.secure?$.wfPass:$.wfGo:$.wfSsid).focus();
+}
+$.netsAgain.onclick=findNets;$.netsManual.onclick=()=>openForm(null);
+$.wfBack.onclick=()=>{phase='pick';paintWifi();$.netsAgain.focus();if(!$.nets.children.length)findNets()};
+$.wifiChange.onclick=()=>{phase='pick';paintWifi();findNets()};
+$.wfShow.onchange=e=>{$.wfPass.type=e.target.checked?'text':'password'};
+$.wifiForget.onclick=()=>ask($.wifiForget.parentNode,`Forget ${info.wifi.ssid}? Home Assistant loses the bridge until you set it up again.`,'Forget network',async()=>{
+	await api('DELETE','/wifi');phase='pick';info.wifi={mode:'ap'};paintWifi();text('netsText','Network forgotten. '+REJOIN);
+});
+$.wifiform.onsubmit=e=>{
+	e.preventDefault();const manual=!target,ssid=manual?$.wfSsid.value:target.ssid,pass=manual||target.secure?$.wfPass.value:'';
+	const badName=manual&&(!ssid?'Enter the network name.':bytes(ssid)>32&&'Network names have up to 32 characters.'),bad=badName||passwordError(pass,!manual&&target.secure);
+	text('wfError',bad);if(bad)return $[badName?'wfSsid':'wfPass'].focus();
+	join(ssid,pass);
+};
+async function join(ssid,password){
+	phase='busy';text('wbText','Connecting to '+ssid+'.');paintWifi();
+	const back=m=>{phase='form';paintWifi();text('wfError',m);const p=$.wfPass;(p.offsetParent?p:$.wfGo).focus()};
+	try{await api('POST','/wifi',{ssid,password})}catch(e){return back(why(e))}
+	const end=now()+60000;let quietSince=0;
+	while(now()<end){
+		await new Promise(r=>setTimeout(r,1000));
+		let w;try{w=await api('GET','/wifi',0,4000);quietSince=0}
+		catch(e){quietSince=quietSince||now();if(now()-quietSince>20000)return joined(ssid,'');continue}
+		const o=wifiOutcome(w,ssid);
+		if(o==='connected'){info.wifi=w;return joined(ssid,w.ip)}
+		if(o!=='connecting')return back(wifiError(o));
+	}
+	back(wifiError('timeout'));
+}
+// ip is empty when the bridge went silent, which is what happens when it changes networks.
+function joined(ssid,ip){
+	phase='done';$.wfPass.value='';
+	text('wdTitle',ip?'Connected to '+ssid:'The bridge stopped answering');
+	text('wdText',!ip?'It has probably moved to '+ssid+'. If not, look for the setup network and try again.':guided?'The setup network closes in about a minute.':'');
+	text('wdJoin','Connect this phone or computer to '+ssid+'.');
+	text('wdHost','http:'+'//'+info.hostname+'.local');text('wdIp',ip?'http:'+'//'+ip:'');show('wdIp',!!ip);
+	paintWifi();if(view==='wifi')$.wdTitle.focus();
+}
+
+// Device
+$.nameForm.onsubmit=async e=>{
+	e.preventDefault();const n=$.name.value.trim(),bad=nameError(n);if(bad)return say(bad);
+	try{const i=await api('PATCH','/info',{name:n});$.name.value=n;onInfo(i);say('Name saved.')}catch(x){fail(x)}
+};
+function restarting(node,m){text(node,m);restart=node;tries=0}
+$.reboot.onclick=()=>ask($.reboot.parentNode,'Restart the bridge? Lights stay as they are.','Restart bridge',async()=>{
+	await api('POST','/reboot');restarting($.devText,'Restarting. This takes about 15 seconds.');
+});
+$.reset.onclick=()=>ask($.reset.parentNode,'Erase the Wi-Fi network, all lights and the bridge name? This cannot be undone.','Erase everything',async()=>{
+	await api('POST','/factory_reset',{confirm:true});text('devText','The bridge is erased and restarting. '+REJOIN);
+});
+$.ota.onsubmit=async e=>{
+	e.preventDefault();const f=$.otaFile.files[0],out=$.otaText,bar=$.otaBar,go=$.otaGo;
+	if(!f)return text(out,'Choose a firmware file first.');
+	// Every ESP32 application image starts with this byte.
+	if(new Uint8Array(await f.slice(0,1).arrayBuffer())[0]!==0xE9)return text(out,'That file is not ESP32 firmware. Choose the .bin file made for this bridge.');
+	const x=new XMLHttpRequest();let whole=false;
+	const end=m=>{quiet=false;go.disabled=false;show(bar,false);if(m)text(out,m)};
+	go.disabled=quiet=true;bar.value=0;show(bar,true);text(out,'Uploading. Keep the bridge powered.');
+	x.upload.onprogress=p=>{if(p.lengthComputable)bar.value=p.loaded/p.total*100};
+	x.upload.onload=()=>{whole=true;bar.value=100;text(out,'Upload complete. The bridge is checking the file.')};
+	x.onload=()=>{
+		if(x.status===200){end();return restarting(out,'Firmware installed. Restarting, about 15 seconds.')}
+		let d={};try{d=JSON.parse(x.responseText)}catch{}
+		end('Update refused. '+errorText(d.error,d.message));
+	};
+	x.onerror=()=>{end();whole?restarting(out,'The bridge did not confirm the update. Check the version once it is back.'):text(out,'The upload was interrupted. The current firmware is unchanged. Try again.')};
+	x.open('POST','/api/ota');x.setRequestHeader('Content-Type','application/octet-stream');x.send(f);
+};
+
+// Start
+(function loadEffects(){api('GET','/effects').then(r=>{effects=r.effects;paintAll()}).catch(()=>setTimeout(loadEffects,5000))})();
+if(chosen)route(false);
+api('GET','/info').then(onInfo).catch(()=>{if(!view){chosen=true;route(false)}});
+connect();
+})();
+</script>
+</body>
+</html>

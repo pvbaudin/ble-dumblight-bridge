@@ -1,0 +1,17 @@
+.pio/
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+node_modules/
+firmware/managed_components/
+firmware/sdkconfig.*
+!firmware/sdkconfig.defaults
+!firmware/sdkconfig.usbtest.defaults
+firmware/dependencies.lock
+.claude/
+firmware/assets/

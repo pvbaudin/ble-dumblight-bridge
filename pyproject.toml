@@ -1,0 +1,38 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+addopts = "--strict-markers"
+
+[tool.coverage.run]
+source = ["custom_components/ble_dumblight_bridge"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+
+[tool.ruff]
+target-version = "py313"
+extend-exclude = ["firmware", "tools"]
+
+[tool.ruff.lint]
+select = ["ASYNC", "B", "BLE", "C4", "D", "E", "F", "G", "I", "PIE", "PT", "RET", "RUF", "SIM", "T20", "TC", "UP", "W"]
+ignore = [
+  "D105", # docstring in magic method
+  "D107", # docstring in __init__
+  "D203", # conflicts with D211
+  "D213", # conflicts with D212
+  "E501", # the formatter handles line length
+  "RUF012", # Home Assistant's _attr_ class attributes
+  "TC001", # Home Assistant evaluates annotations at runtime in places
+  "TC002",
+  "TC003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ASYNC110", "D"]
+
+[tool.ruff.lint.isort]
+force-sort-within-sections = true
+known-first-party = ["custom_components", "homeassistant", "tests"]
+combine-as-imports = true

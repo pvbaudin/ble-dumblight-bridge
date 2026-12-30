@@ -1,0 +1,283 @@
+#include "lednetwf.h"
+
+#include <string.h>
+
+static const char *const EFFECT_NAMES[] = {
+    "Seven color cross fade", "Red gradual change",       "Green gradual change",     "Blue gradual change",
+    "Yellow gradual change",  "Cyan gradual change",      "Purple gradual change",    "White gradual change",
+    "Red/green cross fade",   "Red/blue cross fade",      "Green/blue cross fade",    "Seven color strobe flash",
+    "Red strobe flash",       "Green strobe flash",       "Blue strobe flash",        "Yellow strobe flash",
+    "Cyan strobe flash",      "Purple strobe flash",      "White strobe flash",       "Seven color jumping change",
+};
+
+const char *lw_effect_name(uint8_t effect)
+{
+    if (effect < LW_EFFECT_FIRST || effect > LW_EFFECT_LAST) return NULL;
+    return EFFECT_NAMES[effect - LW_EFFECT_FIRST];
+}
+
+uint8_t lw_checksum(const uint8_t *data, size_t len)
+{
+    uint8_t sum = 0;
+    while (len--) sum += *data++;
+    return sum;
+}
+
+/* ------------------------------------------------------------------ advertisements */
+
+void lw_adv_init(lw_adv_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->product_id = LW_PRODUCT_UNKNOWN;
+}
+
+static int hex_digit(uint8_t c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+static bool prefix_nocase(const char *s, const char *upper_prefix)
+{
+    for (; *upper_prefix; s++, upper_prefix++) {
+        char c = *s;
+        if (c >= 'a' && c <= 'z') c -= 32;
+        if (c != *upper_prefix) return false;
+    }
+    return true;
+}
+
+static bool name_matches(const char *name) { return prefix_nocase(name, "LEDNETWF"); }
+
+/* "LEDnetWF" + 2 char generation + 4 hex product id + 6 hex MAC suffix */
+static uint16_t product_from_name(const char *name)
+{
+    if (!name_matches(name) || strlen(name) != 20) return LW_PRODUCT_UNKNOWN;
+    uint16_t id = 0;
+    for (int i = 10; i < 14; i++) {
+        int d = hex_digit((uint8_t)name[i]);
+        if (d < 0) return LW_PRODUCT_UNKNOWN;
+        id = (uint16_t)(id << 4 | d);
+    }
+    return id;
+}
+
+bool lw_adv_parse(const uint8_t *data, size_t len, lw_adv_t *out)
+{
+    size_t i = 0;
+    while (i < len) {
+        size_t field = data[i];
+        if (field == 0) break; /* early termination, rest is padding */
+        if (i + 1 + field > len) break;
+        uint8_t type = data[i + 1];
+        const uint8_t *v = &data[i + 2];
+        size_t vlen = field - 1;
+
+        if (type == 0x09 || (type == 0x08 && out->name[0] == '\0')) {
+            size_t n = vlen < sizeof(out->name) - 1 ? vlen : sizeof(out->name) - 1;
+            /* Names come from strangers' devices: keep printable ASCII only. */
+            for (size_t k = 0; k < n; k++) out->name[k] = (v[k] >= 0x20 && v[k] < 0x7F) ? (char)v[k] : '?';
+            out->name[n] = '\0';
+        } else if (type == 0xFF && vlen >= 2 + 14 && v[1] == 0x5A) {
+            const uint8_t *m = v + 2; /* company id is little-endian: 0x5Axx */
+            out->has_mfr = true;
+            out->ble_version = m[1];
+            out->product_id = (uint16_t)(m[8] << 8 | m[9]);
+            out->fw_version = m[10];
+            out->led_version = m[11];
+        }
+        i += 1 + field;
+    }
+    if (out->product_id == LW_PRODUCT_UNKNOWN) out->product_id = product_from_name(out->name);
+    return name_matches(out->name) || (out->has_mfr && out->name[0] == '\0');
+}
+
+bool lw_supported(uint16_t product_id, uint8_t ble_version)
+{
+    /* Verified on hardware only for 0x27 with BLE v5+, whose firmware ignores the older 0x31 commands. */
+    return product_id == 0x27 && ble_version >= 5;
+}
+
+const char *lw_model_name(uint16_t product_id)
+{
+    switch (product_id) {
+    case 0x27: return "Ctrl_Mini_RGBW";
+    case 0x48: return "Ctrl_Mini_RGBW_Mic";
+    case 0x08:
+    case 0x3C: return "Ctrl_Mini_RGB_Mic";
+    case 0x33: return "Ctrl_Mini_RGB";
+    default: return "";
+    }
+}
+
+/* ------------------------------------------------------------------ commands */
+
+static uint8_t clamp_pct(uint8_t v) { return v > 100 ? 100 : v; }
+
+/* Appends the checksum and adds the transport header. `family`: 0x0A query, 0x0B command. */
+static void finish(lw_packet_t *p, uint8_t seq, const uint8_t *cmd, uint8_t n, uint8_t family)
+{
+    uint8_t payload = n + 1;
+    uint8_t *d = p->data;
+    d[0] = 0x00;
+    d[1] = seq;
+    d[2] = 0x80; /* single complete segment */
+    d[3] = 0x00;
+    d[4] = 0x00;
+    d[5] = payload;
+    d[6] = payload + 1;
+    d[7] = family;
+    memcpy(d + LW_TRANSPORT_HEADER, cmd, n);
+    d[LW_TRANSPORT_HEADER + n] = lw_checksum(cmd, n);
+    p->len = LW_TRANSPORT_HEADER + payload;
+}
+
+static void unified(lw_packet_t *p, uint8_t seq, uint8_t mode, uint16_t hs, uint8_t b4, uint8_t b5, uint8_t b6,
+                    uint32_t fade)
+{
+    if (fade > LW_FADE_MAX) fade = LW_FADE_MAX;
+    const uint8_t cmd[12] = {
+        0x3B, mode, hs >> 8, hs & 0xFF, b4, b5, b6, fade >> 16, fade >> 8, fade,
+        0x00, 0x00, /* "gradient": any other value makes the lamp drop the command */
+    };
+    finish(p, seq, cmd, sizeof(cmd), 0x0B);
+}
+
+void lw_build_power(lw_packet_t *p, uint8_t seq, bool on, uint32_t fade)
+{
+    unified(p, seq, on ? 0x23 : 0x24, 0, 0, 0, 0, fade);
+}
+
+void lw_build_brightness(lw_packet_t *p, uint8_t seq, uint8_t pct, uint32_t fade)
+{
+    pct = clamp_pct(pct);
+    unified(p, seq, 0x01, 0, pct, 0, pct, fade);
+}
+
+void lw_rgb_to_hs(uint8_t r, uint8_t g, uint8_t b, uint16_t *hue, uint8_t *sat)
+{
+    int max = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    int min = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    int d = max - min;
+    if (d == 0) {
+        *hue = 0;
+        *sat = 0;
+        return;
+    }
+    int num, base;
+    if (max == r) {
+        num = g - b;
+        base = 0;
+    } else if (max == g) {
+        num = b - r;
+        base = 120;
+    } else {
+        num = r - g;
+        base = 240;
+    }
+    /* rounded 60 * num / d; the offset keeps the dividend positive */
+    int h = base + (60 * num + 60 * d + d / 2) / d - 60;
+    *hue = (uint16_t)((h + 360) % 360);
+    *sat = (uint8_t)((100 * d + max / 2) / max);
+}
+
+void lw_build_rgb(lw_packet_t *p, uint8_t seq, uint8_t r, uint8_t g, uint8_t b, uint8_t pct, uint32_t fade)
+{
+    uint16_t h;
+    uint8_t s;
+    lw_rgb_to_hs(r, g, b, &h, &s);
+    unified(p, seq, 0xA1, (uint16_t)(h << 7 | s), clamp_pct(pct), 0, 0, fade);
+}
+
+void lw_build_white(lw_packet_t *p, uint8_t seq, uint8_t pct, uint32_t fade)
+{
+    /* Temperature 0 %: the lamp has a single white channel and drives it only there. */
+    unified(p, seq, 0xB1, 0, 0, 0, clamp_pct(pct), fade);
+}
+
+uint8_t lw_speed_to_raw(uint8_t pct) { return (uint8_t)(1 + ((100 - clamp_pct(pct)) * 30 + 50) / 100); }
+
+uint8_t lw_speed_from_raw(uint8_t raw)
+{
+    if (raw < 1) raw = 1;
+    if (raw > 31) raw = 31;
+    return (uint8_t)(((31 - raw) * 100 + 15) / 30);
+}
+
+void lw_build_effect(lw_packet_t *p, uint8_t seq, uint8_t effect, uint8_t speed_pct, uint8_t pct)
+{
+    pct = clamp_pct(pct);
+    if (pct == 0) pct = 1; /* 0 would power the lamp off */
+    const uint8_t cmd[4] = {0x38, effect, lw_speed_to_raw(speed_pct), pct};
+    finish(p, seq, cmd, sizeof(cmd), 0x0B);
+}
+
+void lw_build_query(lw_packet_t *p, uint8_t seq)
+{
+    static const uint8_t cmd[3] = {0x81, 0x8A, 0x8B};
+    finish(p, seq, cmd, sizeof(cmd), 0x0A);
+}
+
+/* ------------------------------------------------------------------ notifications */
+
+static bool parse_state(const uint8_t *d, size_t len, lw_state_t *out)
+{
+    if (len < 14 || d[0] != 0x81 || lw_checksum(d, 13) != d[13]) return false;
+    lw_state_t s = {
+        .on = d[2] == 0x23,
+        .r = d[6],
+        .g = d[7],
+        .b = d[8],
+        .white = d[9],
+        .speed_raw = d[5],
+    };
+    if (d[3] >= LW_EFFECT_FIRST && d[3] <= LW_EFFECT_LAST) {
+        s.mode = LW_MODE_EFFECT;
+        s.effect = d[3];
+    } else if (d[3] == 0x61 && d[12] == 0xF0) {
+        s.mode = LW_MODE_RGB;
+    } else if (d[3] == 0x61 && d[12] == 0x0F) {
+        s.mode = LW_MODE_WHITE;
+    } /* else unknown, e.g. 0x5A while cross-fading between modes */
+    *out = s;
+    return true;
+}
+
+/* Finds "payload":"<hex>" without a JSON parser; the wrapper is always flat and tiny. */
+static size_t json_payload(const uint8_t *d, size_t len, uint8_t *out, size_t cap)
+{
+    static const char key[] = "\"payload\"";
+    const size_t klen = sizeof(key) - 1;
+    size_t i = 0;
+    while (i + klen <= len && memcmp(d + i, key, klen) != 0) i++;
+    if (i + klen > len) return 0;
+    i += klen;
+    while (i < len && (d[i] == ' ' || d[i] == ':')) i++;
+    if (i >= len || d[i++] != '"') return 0;
+    size_t n = 0;
+    while (i + 1 < len && n < cap) {
+        int hi = hex_digit(d[i]), lo = hex_digit(d[i + 1]);
+        if (hi < 0 || lo < 0) break;
+        out[n++] = (uint8_t)(hi << 4 | lo);
+        i += 2;
+    }
+    return n;
+}
+
+lw_rx_t lw_parse_notification(const uint8_t *data, size_t len, lw_state_t *out)
+{
+    if (len <= LW_TRANSPORT_HEADER) return LW_RX_BAD;
+    const uint8_t *p = data + LW_TRANSPORT_HEADER;
+    size_t n = len - LW_TRANSPORT_HEADER;
+    uint8_t buf[32];
+    if (p[0] == '{') {
+        n = json_payload(p, n, buf, sizeof(buf));
+        if (n == 0) return LW_RX_IGNORED;
+        p = buf;
+    }
+    if (p[0] == 0x81) return parse_state(p, n, out) ? LW_RX_STATE : LW_RX_BAD;
+    if (p[0] == 0xF0) return LW_RX_ACK;
+    return LW_RX_IGNORED;
+}

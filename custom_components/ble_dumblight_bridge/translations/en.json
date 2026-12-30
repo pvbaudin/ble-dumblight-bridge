@@ -1,0 +1,85 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "description": "Enter the address of the bridge. It is shown in the web page of the bridge and in the client list of your router.",
+        "data": {
+          "host": "Host"
+        },
+        "data_description": {
+          "host": "IP address or hostname, for example 192.168.1.50 or ble-dumblight-bridge-a1b2c3.local."
+        }
+      },
+      "zeroconf_confirm": {
+        "title": "BLE Dumblight Bridge found",
+        "description": "Do you want to add {name} ({host}) to Home Assistant?"
+      },
+      "reconfigure": {
+        "description": "Enter the new address of {name}.",
+        "data": {
+          "host": "Host"
+        },
+        "data_description": {
+          "host": "IP address or hostname, for example 192.168.1.50 or ble-dumblight-bridge-a1b2c3.local."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect. Check the address, and that the bridge is powered and on the same network.",
+      "invalid_host": "This is not a valid IP address or hostname.",
+      "not_a_bridge": "A device answered at this address, but it is not a BLE Dumblight Bridge.",
+      "unsupported_api": "The firmware of this bridge is not compatible with this version of the integration. Update both."
+    },
+    "abort": {
+      "already_configured": "This bridge is already configured.",
+      "already_in_progress": "This bridge is already being set up.",
+      "cannot_connect": "The bridge was found but does not answer.",
+      "not_a_bridge": "This device is not a BLE Dumblight Bridge.",
+      "reconfigure_successful": "The address of the bridge was updated.",
+      "unsupported_api": "The firmware of this bridge is not compatible with this version of the integration. Update both.",
+      "wrong_device": "Another bridge answers at this address."
+    }
+  },
+  "entity": {
+    "number": {
+      "effect_speed": {
+        "name": "Effect speed"
+      }
+    },
+    "sensor": {
+      "ble_signal": {
+        "name": "Bluetooth signal"
+      },
+      "last_restart": {
+        "name": "Last restart"
+      },
+      "wifi_signal": {
+        "name": "Wi-Fi signal"
+      }
+    }
+  },
+  "exceptions": {
+    "busy": {
+      "message": "The bridge is busy with another operation. Try again in a few seconds."
+    },
+    "cannot_connect": {
+      "message": "Could not reach the bridge: {error}"
+    },
+    "light_not_found": {
+      "message": "The bridge no longer knows this lamp."
+    },
+    "light_offline": {
+      "message": "The lamp is not connected to the bridge. Check that it is powered and in Bluetooth range."
+    },
+    "request_failed": {
+      "message": "The bridge refused the request: {error}"
+    },
+    "unknown_effect": {
+      "message": "Unknown effect: {effect}"
+    },
+    "unsupported_api": {
+      "message": "The bridge uses API version {version}, which this version of the integration does not support. Update both."
+    }
+  }
+}

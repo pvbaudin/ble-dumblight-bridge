@@ -1,0 +1,13 @@
+{
+  "domain": "ble_dumblight_bridge",
+  "name": "BLE Dumblight Bridge",
+  "codeowners": ["@pvbaudin"],
+  "config_flow": true,
+  "documentation": "https://github.com/pvbaudin/ble-dumblight-bridge",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/pvbaudin/ble-dumblight-bridge/issues",
+  "requirements": [],
+  "version": "0.1.0",
+  "zeroconf": ["_dumblight._tcp.local."]
+}

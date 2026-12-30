@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 640" font-family="Helvetica, Arial, sans-serif" font-size="15" fill="#222">
+<rect width="1060" height="640" fill="#fff"/>
+<text x="30" y="36" font-size="21" font-weight="bold">Version A wiring: one 5 V supply for the lamp and the bridge</text>
+<g stroke-linecap="round" stroke-linejoin="round" fill="none">
+<g stroke="#c62828" stroke-width="6"><path d="M230 170H330"/><path d="M430 170H800"/></g>
+<g stroke="#222" stroke-width="6"><path d="M230 300H800"/></g>
+<g stroke="#c62828" stroke-width="3"><path d="M640 170V385"/><path d="M640 445V500H800"/><path d="M510 170V218"/></g>
+<g stroke="#222" stroke-width="3"><path d="M510 238V300"/><path d="M570 300V560H800"/></g>
+</g>
+<g fill="#c62828"><circle cx="640" cy="170" r="7"/><circle cx="510" cy="170" r="7"/></g>
+<g fill="#222"><circle cx="510" cy="300" r="7"/><circle cx="570" cy="300" r="7"/></g>
+<g stroke="#222" stroke-width="2">
+<rect x="40" y="110" width="190" height="230" rx="10" fill="#dbe8fa"/>
+<rect x="330" y="145" width="100" height="50" rx="6" fill="#fbe3a4"/>
+<rect x="800" y="110" width="220" height="230" rx="10" fill="#fadcdc"/>
+<rect x="800" y="430" width="220" height="170" rx="10" fill="#d9ece6"/>
+<path d="M620 385h40l-20 55z" fill="#fff"/><path d="M616 443h48" stroke-width="5"/>
+<path d="M484 219h52M484 237h52" stroke-width="5"/></g>
+<path d="M800 215H770V255H800" fill="none" stroke="#2e7d32" stroke-width="3"/>
+<text x="135" y="90" text-anchor="middle" font-weight="bold">Power in: USB-C breakout</text>
+<text x="215" y="175" text-anchor="end">VBUS</text><text x="215" y="305" text-anchor="end">GND</text>
+<text x="55" y="220" font-size="13">5.1 k on CC1 and CC2</text><text x="55" y="238" font-size="13">(on the Adafruit 4090).</text><text x="55" y="256" font-size="13">D+, D-, SBU: not connected</text>
+<text x="380" y="175" text-anchor="middle" font-weight="bold">F1</text><text x="380" y="134" text-anchor="middle" font-size="13">polyfuse, 2.5 A hold</text>
+<text x="478" y="216" text-anchor="end" font-size="19">+</text><text x="475" y="256" text-anchor="end">C1</text><text x="475" y="274" text-anchor="end" font-size="13">470 uF 10 V</text>
+<text x="910" y="90" text-anchor="middle" font-weight="bold">Lamp out: USB-A socket</text>
+<text x="815" y="175">VCC</text><text x="815" y="220">D-</text><text x="815" y="260">D+</text><text x="815" y="305">GND</text>
+<text x="862" y="234" font-size="13">join D- to D+ here only</text><text x="862" y="251" font-size="13">(charger signature)</text>
+<text x="675" y="412" font-weight="bold">D1  1N5819</text><text x="675" y="431" font-size="13">stripe towards</text><text x="675" y="448" font-size="13">the board</text>
+<text x="910" y="420" text-anchor="middle" font-weight="bold">ESP32 dev board</text>
+<text x="815" y="505">VIN  (marked 5V on 38-pin)</text><text x="815" y="565">GND</text>
+<text x="815" y="535" font-size="13">micro-USB: leave empty in use</text>
+<g font-size="13"><path d="M40 420h50" stroke="#c62828" stroke-width="6"/><text x="102" y="425">5 V lamp path, 20 AWG (0.5 mm2)</text>
+<path d="M40 450h50" stroke="#222" stroke-width="6"/><text x="102" y="455">ground lamp path, 20 AWG</text>
+<path d="M40 480h50" stroke="#c62828" stroke-width="3"/><text x="102" y="485">5 V to the board, 24 AWG</text>
+<path d="M40 510h50" stroke="#222" stroke-width="3"/><text x="102" y="515">ground to the board, 24 AWG</text>
+<circle cx="65" cy="540" r="7" fill="#222"/><text x="102" y="545">soldered joint. Lines without a dot do not touch.</text>
+<text x="40" y="590">Lamp current goes USB-C, F1, USB-A. It never passes</text><text x="40" y="608">through the ESP32 board.</text></g>
+</svg>
