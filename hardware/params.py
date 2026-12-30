@@ -74,12 +74,14 @@ class Case:
     floor: float = 2.2
     top: float = 2.4
     corner_r: float = 7.0
-    side_gap: float = 0.45     # each side of the PCB; accepts boards about 0.8 wider than nominal
+    side_gap: float = 0.45     # each side of the PCB; accepts boards about 0.8 wider than nominal. The ribs fill it
     front_gap: float = 0.5     # PCB edge to front wall
     rear_gap: float = 0.6      # PCB edge to end stop
     pin_gap: float = 1.0       # under the header pins
     inner_above: float = 5.5   # PCB top to the inside of the lid
-    clamp_gap: float = 0.4     # lid feet stop this far above the module and the USB shell
+    clamp_gap: float = 0.4     # lid feet stop this far above the USB shells
+    can_gap: float = 0.15      # the same above the module, whose height is known
+    grip: float = 0.05         # ribs press this far into a nominal board, each side; more is tighter, None for no ribs
     usb_open: tuple = (12.0, 8.0, 2.0)  # micro-USB opening; common overmoulds are about 11 x 7
     lip_t: float = 1.2
     lip_h: float = 3.3

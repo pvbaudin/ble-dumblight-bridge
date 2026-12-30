@@ -18,8 +18,18 @@ void light_state_init(light_state_t *s)
 
 uint8_t light_pct(uint8_t brightness)
 {
-    uint8_t pct = (uint8_t)((brightness * 100 + 127) / 255);
-    return pct ? pct : 1;
+    /* The eye judges ratios, not amounts of light: sent as it is, 50 % looks nearly as bright as 100 % and all the
+     * dimming happens at the bottom. Squaring spreads it evenly, close to what the eye does. */
+    uint8_t pct = (uint8_t)((brightness * brightness * 100u + 255u * 255u / 2) / (255u * 255u));
+    return pct ? pct : 1; /* the lamp's lowest step */
+}
+
+/* The other way round, for a level (1-255) that the lamp reports. */
+static uint8_t from_level(uint8_t level)
+{
+    uint32_t want = level * 255u, b = 1;
+    while (b < 255 && b * b + b < want) b++; /* nearest square root */
+    return (uint8_t)b;
 }
 
 uint32_t backoff_ms(uint32_t failures)
@@ -145,13 +155,13 @@ bool light_report(light_state_t *s, const lw_state_t *rep, uint32_t now)
         uint8_t max = rep->r > rep->g ? (rep->r > rep->b ? rep->r : rep->b) : (rep->g > rep->b ? rep->g : rep->b);
         if (!same && max > 0) {
             s->mode = LW_MODE_RGB;
-            s->brightness = max;
+            s->brightness = from_level(max);
             set_colour(s, rep->r, rep->g, rep->b);
         }
     } else if (rep->mode == LW_MODE_WHITE) {
         if (rep->white > 0) {
             if (s->mode != LW_MODE_WHITE || !near(rep->white, light_pct(s->brightness) * 255 / 100, COLOUR_TOLERANCE))
-                s->brightness = rep->white;
+                s->brightness = from_level(rep->white);
             s->mode = LW_MODE_WHITE;
         }
     } else if (rep->mode == LW_MODE_EFFECT) {

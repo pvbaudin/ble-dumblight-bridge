@@ -78,7 +78,7 @@ typedef struct {
     bool added;
 } found_view_t;
 
-uint8_t light_pct(uint8_t brightness); /* 1-255 -> 1-100 */
+uint8_t light_pct(uint8_t brightness); /* 1-255 as seen -> 1-100 as sent to the lamp */
 uint32_t backoff_ms(uint32_t failures); /* reconnect delay after n consecutive failures */
 
 #ifdef __cplusplus

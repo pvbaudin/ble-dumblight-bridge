@@ -60,7 +60,8 @@ Non-2xx responses have `{"error": "<code>", "message": "<human readable>"}`.
 - `id` is the BLE address, lower case, no separators. It is the stable identity.
 - `state.mode`: `rgb`, `white` or `effect`. `rgb` is always the full-brightness colour (max channel = 255);
   it keeps the last colour while in `white`/`effect`.
-- `brightness` 1-255. It keeps its last value while the light is off.
+- `brightness` 1-255. It keeps its last value while the light is off. It is perceived brightness: the bridge sends the
+  lamp its square, so 128 looks about half as bright as 255.
 - `effect` is an effect id (integer 37-56) in `effect` mode, else `null`. `effect_speed` 0-100 (100 = fastest).
 - `rssi` is the last measured value; `0` when there is none.
 - `state` is `null` until the first report has been received from the light. `firmware` and `model` may be `""`.

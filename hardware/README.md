@@ -10,7 +10,7 @@ Two versions of a small snap-together case:
 | ![A closed](renders/passthrough_30pin_closed.png) | ![B closed](renders/simple_30pin_closed.png) |
 | ![A open](renders/passthrough_30pin_open.png) | ![B open](renders/simple_30pin_open.png) |
 
-**Nothing here has been printed, assembled or powered yet.** The shapes passed the automated checks listed below, but only on the computer. Print the fit gauge first.
+**One simple case has been printed so far**, for a 30-pin board: it fits well, a little loose. The ribs that hold the board tighter were added after that and have not been printed. Version A has not been built. Print the fit gauge first.
 
 ## 1. Find out which board you have
 
@@ -46,7 +46,10 @@ Turn it over and lower it onto the component side, with the notched end at the U
 | Version A: height of the USB-C socket above its board | 3.3 | `USB_C.shell_h` |
 | Version A: the lamp's current (section 5) | must be 1.5 A or less | |
 
-The case accepts boards about 0.8 mm wider and 0.5 mm longer than the design value. It does not use the board's screw holes.
+The case accepts boards about 0.8 mm wider and 0.5 mm longer than the design value. Six thin ribs in the base take up the
+play and press lightly on the edges of the board; their tips give way for a larger board. If yours is still loose, raise
+`grip` in `params.py` by 0.1; if it is too tight, lower it or shave the ribs with a knife. The case does not use the
+board's screw holes: their positions differ between copies, and pins would need clearance as well.
 
 ## 4. What to print
 
@@ -157,7 +160,7 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 - Bigger cable plug: `usb_open`.
 - Another USB-A or USB-C breakout: edit `USB_A` or `USB_C` (size, hole positions, connector height, opening). With no holes, use `()`, add support points in `pads`, and run the checks.
 
-`check.py` tests, for each board: closed meshes in one piece; no wall under 0.78 mm in any 0.2 mm layer; no unsupported reach over 1 mm; fit on a 180 mm bed; no overlap of lid, base, board and modules, also with a board that is wider, longer, shorter or shifted; that the snaps engage; that common plug bodies reach the connectors (micro-USB 11 x 7, USB-C 12.35 x 6.5, USB-A 16 x 8 mm); that the BOOT plunger still covers a button 1 mm out of place; and that the breakouts, fuse and capacitor stay 15 mm to the side of the antenna. It does not test strength, snap force, heat or radio range.
+`check.py` tests, for each board: closed meshes in one piece; no wall under 0.78 mm in any 0.2 mm layer; no unsupported reach over 1 mm; fit on a 180 mm bed; no overlap of lid, base, board and modules, also with a board that is wider, longer, shorter or shifted; that the snaps engage; that the ribs hold the board without squeezing it hard; that common plug bodies reach the connectors (micro-USB 11 x 7, USB-C 12.35 x 6.5, USB-A 16 x 8 mm); that the BOOT plunger still covers a button 1 mm out of place; and that the breakouts, fuse and capacitor stay 15 mm to the side of the antenna. It does not test strength, snap force, heat or radio range.
 
 ## 9. Sources, and where they disagree
 

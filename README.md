@@ -18,7 +18,7 @@ lamp <--Bluetooth--> ESP32 bridge <--Wi-Fi--> web page / Home Assistant
 - Set up from a phone, no app: the bridge opens its own setup page
 - Home Assistant finds the bridge by itself and follows changes as they happen
 - Updates over Wi-Fi, with a way back if the new version does not start
-- [Printable snap-together case](hardware/README.md) (designed, not test-printed yet)
+- [Printable snap-together case](hardware/README.md) (the simple version has been printed once and fits)
 
 ## What you need
 

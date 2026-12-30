@@ -25,7 +25,7 @@ static void test_colour_and_brightness(void)
                      .has_fade = true, .fade = 200};
     light_plan(&s, &r, &seq, 0, &plan);
     TEST_ASSERT_EQUAL_HEX8(0xA1, CMD[1]);
-    TEST_ASSERT_EQUAL(50, CMD[4]);
+    TEST_ASSERT_EQUAL(25, CMD[4]); /* half as seen is a quarter of the light */
     TEST_ASSERT_EQUAL(200, fade());
     TEST_ASSERT_EQUAL(255, s.r); /* stored at full brightness */
 }
@@ -68,7 +68,7 @@ static void test_brightness_keeps_mode(void)
     light_plan(&s, &r, &seq, 0, &plan);
     TEST_ASSERT_EQUAL_HEX8(0x38, CMD[0]);
     TEST_ASSERT_EQUAL(40, CMD[1]);
-    TEST_ASSERT_EQUAL(50, CMD[3]);
+    TEST_ASSERT_EQUAL(25, CMD[3]);
 }
 
 static void test_default_fades(void)
@@ -94,6 +94,24 @@ static void test_speed_outside_effect_is_only_remembered(void)
     light_plan(&s, &r, &seq, 0, &plan);
     TEST_ASSERT_EQUAL(90, s.effect_speed);
     TEST_ASSERT_EQUAL(LW_MODE_RGB, s.mode);
+}
+
+static void test_brightness_curve(void)
+{
+    TEST_ASSERT_EQUAL(25, light_pct(128));
+    TEST_ASSERT_EQUAL(1, light_pct(10));
+    for (int b = 1; b < 255; b++) TEST_ASSERT_TRUE(light_pct(b) <= light_pct(b + 1));
+    /* What the lamp reports back, rounded to whole percents, must not move the slider noticeably. */
+    for (int b = 30; b <= 255; b++) {
+        light_state_t a;
+        light_state_init(&a);
+        a.brightness = 1;
+        a.mode = LW_MODE_WHITE;
+        lw_state_t rep = {.on = true, .mode = LW_MODE_WHITE, .white = (uint8_t)(light_pct(b) * 255 / 100)};
+        if (rep.white <= 6) continue; /* within the tolerance of the state it starts from */
+        light_report(&a, &rep, 0);
+        TEST_ASSERT_INT_WITHIN(6, b, a.brightness);
+    }
 }
 
 static void test_merge(void)
@@ -122,12 +140,12 @@ static void test_reports_mid_fade_are_ignored(void)
     TEST_ASSERT_EQUAL(0, s.r);
     TEST_ASSERT_TRUE(light_report(&s, &mid, 5000));
     TEST_ASSERT_EQUAL(255, s.r);
-    TEST_ASSERT_EQUAL(100, s.brightness);
+    TEST_ASSERT_EQUAL(160, s.brightness); /* 100 of 255 in light looks like 160 of 255 */
 }
 
 static void test_rounding_does_not_change_state(void)
 {
-    s.r = 255, s.g = 43, s.b = 0, s.brightness = 77;
+    s.r = 255, s.g = 43, s.b = 0, s.brightness = 140; /* 30 % of the light */
     lw_state_t rep = {.on = true, .mode = LW_MODE_RGB, .r = 77, .g = 13, .b = 0};
     TEST_ASSERT_FALSE(light_report(&s, &rep, 0));
     TEST_ASSERT_EQUAL(43, s.g);
@@ -143,7 +161,7 @@ static void test_external_change_and_off_reports(void)
     lw_state_t white = {.on = true, .mode = LW_MODE_WHITE, .white = 128};
     TEST_ASSERT_TRUE(light_report(&s, &white, 0));
     TEST_ASSERT_EQUAL(LW_MODE_WHITE, s.mode);
-    TEST_ASSERT_EQUAL(128, s.brightness);
+    TEST_ASSERT_EQUAL(181, s.brightness);
     lw_state_t eff = {.on = true, .mode = LW_MODE_EFFECT, .effect = 40, .speed_raw = 1};
     TEST_ASSERT_TRUE(light_report(&s, &eff, 0));
     TEST_ASSERT_EQUAL(100, s.effect_speed);
@@ -173,5 +191,6 @@ int main(void)
     RUN_TEST(test_external_change_and_off_reports);
     RUN_TEST(test_pct_and_backoff);
     RUN_TEST(test_default_fades);
+    RUN_TEST(test_brightness_curve);
     return UNITY_END();
 }

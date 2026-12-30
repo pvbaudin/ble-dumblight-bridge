@@ -151,7 +151,34 @@ class Design:
                 body = body.union(box(xa, xb, self.y_stop, self.y1 + 0.3, c.floor - 0.1, self.z_pcb1 + 0.6))
         if self.power:
             body = body.union(self.power_bay())
+        if c.grip is not None:
+            body = body.union(self.ribs())
         return body.cut(self.ports())
+
+    def ribs(self):
+        """Thin V ribs that take up the play around the PCB. Their tips give way for a board that is a little larger."""
+        c = self.c
+        z0, z1, zt = c.floor - 0.1, self.z_pcb0 + 0.6, self.z_pcb1 + 0.6  # not above the posts
+
+        def rib(h):  # on a wall at y=0, tip towards -Y, tapered at the top so that the board finds its way in
+            v = (cq.Workplane("XY").polyline([(-0.8, 0.3), (-0.8, 0), (-0.15, -h), (0.15, -h), (0.8, 0), (0.8, 0.3)])
+                 .close().extrude(zt - z0).translate((0, 0, z0)))
+            taper = (cq.Workplane("YZ").polyline([(-h - 1, z1), (-h, z1), (0, zt), (0, zt + 1), (-h - 1, zt + 1)])
+                     .close().extrude(2, both=True))
+            # and undercut at 45 degrees: on some boards the header strips reach the edge of the PCB
+            zb = self.z_pcb0
+            under = (cq.Workplane("YZ").polyline([(-h - 1, z0 - 1), (0, z0 - 1), (0, zb - h), (-h, zb), (-h - 1, zb)])
+                     .close().extrude(2, both=True))
+            return v.cut(taper).cut(under)
+
+        side, out = rib(c.side_gap + c.grip), None
+        for s in (-1, 1):
+            for y in (4.5, 43.5):  # clear of the flexible strips; version A has its posts here
+                r = side.rotate((0, 0, 0), (0, 0, 1), -90 * s).translate((s * self.half, y, 0))
+                out = r if out is None else out.union(r)
+            # leaves 0.1 mm lengthwise for a nominal board
+            out = out.union(rib(c.rear_gap + c.front_gap - 0.1).translate((s * 12.4, self.y_stop, 0)))
+        return out
 
     def cradle(self, m, z_pcb, back):
         """Supports for a breakout, in its local coordinates."""
@@ -204,7 +231,7 @@ class Design:
         body = body.cut(rabbet).cut(self.ridge(0.1, c.strip_w + 0.6)).cut(self.ports())
 
         # feet over the module can and the USB shell
-        zf = self.z_pcb1 + b.module_h + c.clamp_gap
+        zf = self.z_pcb1 + b.module_h + c.can_gap
         for s in (-1, 1):
             body = body.union(box(s * 6 - 1.5, s * 6 + 1.5, self.shield_y + 4, self.shield_y + 9, zf, self.z_in + 0.1))
         zf = self.z_pcb1 + b.usb_h + c.clamp_gap

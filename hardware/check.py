@@ -82,6 +82,7 @@ def check_assembly(board, power, ps):
     report(vol(base, lid) < 1e-3, "lid and base do not intersect when closed")
     # the snaps must really hold: lifting the lid 0.8 mm has to collide with the ridges
     report(vol(base, lid.translate((0, 0, 0.8))) > 0.5, f"snap ridges block the lid ({d.c.snap - d.c.lip_gap:.2f} mm engagement)")
+    whole, base = base, Design(board, power, replace(d.c, grip=None)).base()  # the ribs touch the board on purpose
     cases = {"nominal board": {}, "0.8 wider": dict(dw=0.8), "0.6 longer": dict(dl=0.55),
              "0.5 shorter, pushed in": dict(dl=-0.5, dy=1.0), "shifted sideways": dict(dx=0.4), "shifted, other way": dict(dx=-0.4)}
     for text, kw in cases.items():
@@ -92,6 +93,16 @@ def check_assembly(board, power, ps):
         m.b = replace(board, **change)
         bad = {k: round(vol(p, s), 3) for k, s in m.mock_board().items() for p in (base, lid) if vol(p, s) > 1e-3}
         report(not bad, f"board clear of the case: {text} {bad or ''}")
+    ribs = d.ribs()
+    for text, kw, most in (("nominal board, pushed to the front", dict(dy=-0.5), 0.3), ("0.6 wider", dict(dw=0.6, dy=-0.5), 3.0),
+                           ("0.5 longer", dict(dl=0.5, dy=-0.5), 3.0)):
+        m = d.mock_board(**kw)
+        v = vol(ribs, m["pcb"])
+        report(v < most, f"ribs squeeze a board, {text}: {v:.2f} mm3")
+    report(vol(ribs, d.mock_board(dy=-0.5)["headers"]) < 1e-2, "ribs clear of the header pins")
+    free = d.mock_board(dx=0.2)["pcb"]
+    report(vol(ribs, free) > 0.02, "ribs stop the board from moving 0.2 mm sideways")
+    base = whole
     if power:
         mp = d.mock_power()
         bad = {k: round(vol(p, s), 3) for k, s in mp.items() for p in (base, lid) if vol(p, s) > 1e-3}
